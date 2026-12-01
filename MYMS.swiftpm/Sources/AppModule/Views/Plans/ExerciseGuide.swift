@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ExerciseGuide: View {
     @Environment(\.dismiss) private var dismiss
+    // Keeps the header icon growing with the text, as the symbol it replaced did.
+    @ScaledMetric(relativeTo: .title) private var iconSide = 40.0
     let plan: Workout
     let canSelect: Bool
     var onSelect: () -> Void
@@ -11,7 +13,8 @@ struct ExerciseGuide: View {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: plan.exercise.symbol).font(.title).foregroundStyle(MYMSStyle.lime)
+                        ExerciseIcon(exercise: plan.exercise, leading: true).frame(width: iconSide, height: iconSide)
+                            .foregroundStyle(MYMSStyle.lime)
                             .accessibilityHidden(true)
                         Text(plan.exercise.rawValue).font(.largeTitle.bold())
                         Text("\(plan.level.title) · \(plan.target)회 × \(plan.sets)세트 · 휴식 \(plan.rest)초")

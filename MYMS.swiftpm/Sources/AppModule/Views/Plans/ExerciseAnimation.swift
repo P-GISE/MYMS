@@ -86,6 +86,40 @@ struct ExerciseAnimation: View {
     }
 }
 
+// SF Symbols has no push-up, squat or leg raise figure, so the icon is one pose of the guide animation.
+struct ExerciseIcon: View {
+    let exercise: Exercise
+    // Narrow poses otherwise sit inset from text they are stacked above.
+    var leading = false
+
+    var body: some View {
+        Canvas { context, size in
+            let poses = exercise.demonstration
+            // The moved pose identifies each exercise, except the push-up, which reads best with straight arms.
+            let joints = exercise == .pushup ? poses.start : poses.end
+            func limb(_ points: [CGPoint], width: Double) -> Path {
+                var path = Path()
+                path.addLines(points)
+                return path.strokedPath(StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            }
+            // Pictogram proportions: a thick torso, thinner limbs and a head set clear of the shoulders.
+            let neck = hypot(joints[0].x - joints[1].x, joints[0].y - joints[1].y) / 16.5
+            let head = CGRect(x: joints[1].x + (joints[0].x - joints[1].x) / neck - 7.5,
+                              y: joints[1].y + (joints[0].y - joints[1].y) / neck - 7.5, width: 15, height: 15)
+            let figure = [limb([joints[1], joints[2]], width: 13),
+                          limb([joints[2], joints[3], joints[4]], width: 9.5),
+                          limb([joints[1], joints[5], joints[6]], width: 7.5),
+                          Path(ellipseIn: head)]
+            let bounds = figure.dropFirst().reduce(figure[0].boundingRect) { $0.union($1.boundingRect) }
+            // 78 units span the widest pose.
+            let scale = min(size.width, size.height) / 78
+            let fit = CGAffineTransform(translationX: leading ? -bounds.minX * scale : size.width / 2 - bounds.midX * scale,
+                                        y: size.height / 2 - bounds.midY * scale).scaledBy(x: scale, y: scale)
+            for part in figure { context.fill(part.applying(fit), with: .foreground) }
+        }
+    }
+}
+
 private extension Exercise {
     // Joint order is head, shoulder, hip, knee, foot, elbow, hand.
     var demonstration: (start: [CGPoint], end: [CGPoint]) {

@@ -123,11 +123,11 @@ extension WorkoutHome {
 
     private func planIdentity(_ plan: Workout) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: plan.exercise.symbol)
-                .font(.title2)
+            ExerciseIcon(exercise: plan.exercise)
+                .padding(5)
                 .frame(width: 44, height: 44)
-                .foregroundStyle(MYMSStyle.accent)
-                .background(MYMSStyle.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(MYMSStyle.lime)
+                .background(MYMSStyle.ink, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(plan.exercise.rawValue).font(.title3.bold())
