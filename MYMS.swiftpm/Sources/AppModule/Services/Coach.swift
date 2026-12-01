@@ -88,20 +88,16 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private var progressTimer: Timer?
     @Published private(set) var lastGesture = "입력 대기"
     @Published private(set) var proximityPressed = false
-    @Published private(set) var ledOn = false
     @Published private(set) var deviceError: String?
     private var receivedAt: [String: TimeInterval] = [:]
     private var accelerationCounter = AccelerationCounter()
-    private var ledCharacteristic: CBCharacteristic?
     private var connectionTimer: Timer?
     private var handshakeActive = false
-    private var awaitingInitialLED = false
     private var awaitingIdentity = false
     private var notificationQueue: [CBCharacteristic] = []
     private var lastGestureSequence: UInt8?
     var recordingAvailable = false
 
-    var canControlLED: Bool { connected && ledCharacteristic != nil }
     var canCalibrateBrightness: Bool { canSelect && connected && (environment.brightnessRaw ?? 0) > 0 }
     var canCalibrateFloor: Bool { canSelect && connected && gravity != nil && !isCalibratingFloor }
 
@@ -152,10 +148,6 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         updateConnectionStatus()
     }
 
-    func setLED(_ enabled: Bool) {
-        guard connected, let sensor, let ledCharacteristic else { return }
-        sensor.writeValue(Data([enabled ? 1 : 0]), for: ledCharacteristic, type: .withResponse)
-    }
 
     func setSimulation(_ enabled: Bool) {
         guard canSelect, enabled != isSimulating else { return }
@@ -412,7 +404,6 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private lazy var gestureID = CBUUID(string: "19B10005" + suffix)
     private lazy var accelerationID = CBUUID(string: "19B10001" + suffix)
     private lazy var buttonID = CBUUID(string: "19B10002" + suffix)
-    private lazy var ledID = CBUUID(string: "19B10003" + suffix)
     private lazy var brightnessID = CBUUID(string: "19B10009" + suffix)
     private lazy var gravityID = CBUUID(string: "19B1000A" + suffix)
     private lazy var hardwareIdentityID = CBUUID(string: "19B1000B" + suffix)
@@ -703,7 +694,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             failHandshake("MYMS 센서 서비스를 찾지 못했습니다.", peripheral: peripheral)
             return
         }
-        peripheral.discoverCharacteristics([distance, gestureID, accelerationID, buttonID, ledID,
+        peripheral.discoverCharacteristics([distance, gestureID, accelerationID, buttonID,
                                             brightnessID, gravityID, hardwareIdentityID], for: fitness)
     }
 
@@ -728,7 +719,6 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             deviceError = "센서 알림을 지원하지 않습니다: \(characteristic.uuid.uuidString)"
         }
         notificationQueue = streams.filter { $0.properties.contains(.notify) }
-        ledCharacteristic = characteristics.first { $0.uuid == ledID }
         guard let identity = characteristics.first(where: { $0.uuid == hardwareIdentityID }),
               identity.properties.contains(.read) else {
             failHandshake("기기 고유 ID를 읽을 수 없습니다. 아두이노 펌웨어를 업데이트하세요.", peripheral: peripheral)
@@ -755,7 +745,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         guard peripheral === sensor, characteristic.service?.uuid == service else { return }
         guard handshakeActive || connected else { return }
         if handshakeActive {
-            guard !awaitingIdentity, !awaitingInitialLED, notificationQueue.first === characteristic else { return }
+            guard !awaitingIdentity, notificationQueue.first === characteristic else { return }
             notificationQueue.removeFirst()
         }
         if error != nil || !characteristic.isNotifying {
@@ -770,7 +760,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     }
 
     private func subscribeNext(on peripheral: CBPeripheral) {
-        guard peripheral === sensor, handshakeActive, !awaitingIdentity, !awaitingInitialLED else { return }
+        guard peripheral === sensor, handshakeActive, !awaitingIdentity else { return }
         if let characteristic = notificationQueue.first {
             peripheral.setNotifyValue(true, for: characteristic)
         } else {
@@ -815,7 +805,6 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     private func resetHandshake() {
         handshakeActive = false
-        awaitingInitialLED = false
         awaitingIdentity = false
         notificationQueue.removeAll()
     }
@@ -843,29 +832,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
                 selectedDevice = SensorDevice(id: device.id, name: device.name, rssi: device.rssi, hardwareID: identity)
             }
             awaitingIdentity = false
-            if let ledCharacteristic, ledCharacteristic.properties.contains(.read) {
-                awaitingInitialLED = true
-                peripheral.readValue(for: ledCharacteristic)
-            } else {
-                subscribeNext(on: peripheral)
-            }
-            return
-        }
-        if characteristic.uuid == ledID {
-            let completesInitialRead = awaitingInitialLED
-            defer {
-                if completesInitialRead {
-                    awaitingInitialLED = false
-                    subscribeNext(on: peripheral)
-                }
-            }
-            if let error {
-                deviceError = "LED 상태 읽기 실패: \(error.localizedDescription)"
-            } else if let data = characteristic.value, data.count == 1, let value = data.first, value <= 1 {
-                ledOn = value == 1
-            } else {
-                deviceError = "LED 상태 응답이 올바르지 않습니다."
-            }
+            subscribeNext(on: peripheral)
             return
         }
         guard error == nil, let data = characteristic.value else { return }
@@ -909,12 +876,6 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         }
     }
 
-    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard peripheral === sensor, characteristic.service?.uuid == service,
-              characteristic.uuid == ledID, connected else { return }
-        if let error { deviceError = "LED 변경 실패: \(error.localizedDescription)" }
-        if error == nil { peripheral.readValue(for: characteristic) }
-    }
 
     private func updateEnvironment(_ uuid: CBUUID, data: Data) {
         switch uuid {
@@ -992,8 +953,6 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         lastSensorDataAt = nil
         verifiedHardwareID = nil
         proximityPressed = false
-        ledOn = false
-        ledCharacteristic = nil
         lastGesture = "입력 대기"
         lastGestureSequence = nil
         deviceError = nil

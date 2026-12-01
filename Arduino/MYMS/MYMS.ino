@@ -9,44 +9,18 @@
 BLEService fitness("19B10000-E8F2-537E-4F6C-D104768A1214");
 BLEFloatCharacteristic acceleration("19B10001-E8F2-537E-4F6C-D104768A1214", BLERead | BLENotify);
 BLEByteCharacteristic button("19B10002-E8F2-537E-4F6C-D104768A1214", BLERead | BLENotify);
-BLEByteCharacteristic led("19B10003-E8F2-537E-4F6C-D104768A1214", BLERead | BLEWrite);
 BLECharacteristic distance("19B10004-E8F2-537E-4F6C-D104768A1214", BLERead | BLENotify, 2, true);
 BLECharacteristic gesture("19B10005-E8F2-537E-4F6C-D104768A1214", BLENotify, 2, true);
 BLEFloatCharacteristic brightness("19B10009-E8F2-537E-4F6C-D104768A1214", BLERead | BLENotify);
 BLECharacteristic accelerationVector("19B1000A-E8F2-537E-4F6C-D104768A1214", BLERead | BLENotify, 12, true);
 BLECharacteristic deviceIdentity("19B1000B-E8F2-537E-4F6C-D104768A1214", BLERead, 16, true);
 char hardwareID[17];
-BLEByteCharacteristic workoutFeedback("19B1000C-E8F2-537E-4F6C-D104768A1214", BLEWrite);
-bool feedbackActive = false;
-bool feedbackFailed = false;
-unsigned long feedbackStarted = 0;
-
-void stopWorkoutFeedback() {
-  for (int pin = 2; pin <= 9; pin++) digitalWrite(pin, LOW);
-  noTone(10);
-  digitalWrite(10, LOW);
-  feedbackActive = false;
-}
-
-void showWorkoutFeedback(uint8_t result) {
-  if (result != 1 && result != 2) return;
-  stopWorkoutFeedback();
-  feedbackFailed = result == 2;
-  const int first = feedbackFailed ? 2 : 6;
-  for (int pin = first; pin < first + 4; pin++) digitalWrite(pin, HIGH);
-  if (feedbackFailed) tone(10, 1000);
-  feedbackStarted = millis();
-  feedbackActive = true;
-  Serial.print("workout_feedback=");
-  Serial.println(result);
-}
 char advertisedName[22];
 VL53L0X tof;
 bool distanceAvailable = false;
 bool gestureAvailable = false;
 bool imuAvailable = false;
 bool buttonPressed = false;
-uint8_t ledState = 0;
 float accelerationG = NAN;
 float accelerationAxes[3] = {NAN, NAN, NAN};
 float clearCounts = NAN;
@@ -58,10 +32,6 @@ unsigned long lastReport = 0;
 
 void setup() {
   Serial.begin(115200);
-  for (int pin = 2; pin <= 10; pin++) {
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, LOW);
-  }
   Wire.begin();
   tof.setTimeout(50);
   // A missing optional distance sensor must not prevent BLE advertising.
@@ -71,8 +41,6 @@ void setup() {
   gestureAvailable = APDS.begin();
   if (!gestureAvailable) Serial.println("APDS9960 initialization failed");
   imuAvailable = IMU.begin();
-  pinMode(LED_BUILTIN, OUTPUT);
-  digitalWrite(LED_BUILTIN, LOW);
   if (!BLE.begin()) {
     while (true) {
       Serial.println("BLE initialization failed");
@@ -88,13 +56,11 @@ void setup() {
   BLE.setAdvertisedService(fitness);
   fitness.addCharacteristic(acceleration);
   fitness.addCharacteristic(button);
-  fitness.addCharacteristic(led);
   fitness.addCharacteristic(distance);
   fitness.addCharacteristic(gesture);
   fitness.addCharacteristic(brightness);
   fitness.addCharacteristic(accelerationVector);
   fitness.addCharacteristic(deviceIdentity);
-  fitness.addCharacteristic(workoutFeedback);
   BLE.addService(fitness);
   deviceIdentity.writeValue(reinterpret_cast<const uint8_t *>(hardwareID), 16);
   Serial.print("arduino_id=");
@@ -103,7 +69,6 @@ void setup() {
   brightness.writeValue(NAN);
   accelerationVector.writeValue(reinterpret_cast<const uint8_t *>(accelerationAxes), sizeof(accelerationAxes));
   button.writeValue(255);
-  led.writeValue(ledState);
   const uint8_t noDistance[] = {0, 0};
   distance.writeValue(noDistance, sizeof(noDistance));
   BLE.advertise();
@@ -111,25 +76,6 @@ void setup() {
 
 void loop() {
   BLE.poll();
-  if (workoutFeedback.written() && BLE.connected()) showWorkoutFeedback(workoutFeedback.value());
-  if (feedbackActive) {
-    const unsigned long elapsed = millis() - feedbackStarted;
-    if (!BLE.connected() || elapsed >= 800) stopWorkoutFeedback();
-    else if (feedbackFailed && elapsed >= 250) {
-      noTone(10);
-      digitalWrite(10, LOW);
-    }
-  }
-  if (led.written()) {
-    const uint8_t requested = led.value();
-    if (requested <= 1) {
-      ledState = requested;
-      digitalWrite(LED_BUILTIN, ledState ? HIGH : LOW);
-    }
-    led.writeValue(ledState);
-    Serial.print("led=");
-    Serial.println(ledState);
-  }
   if (millis() - lastSample >= 100) {
     lastSample = millis();
     if (imuAvailable && IMU.accelerationAvailable()) {

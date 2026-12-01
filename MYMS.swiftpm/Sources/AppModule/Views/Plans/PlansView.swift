@@ -26,7 +26,6 @@ extension WorkoutHome {
                             .foregroundStyle(.white)
                             .listRowBackground(MYMSStyle.ink)
                         }
-                        if store.points > 0 { planSummary }
                     } else {
                         planSummary
                         Section("내 계획") {
@@ -74,20 +73,12 @@ extension WorkoutHome {
     }
     private var planSummary: some View {
         Section {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 32) { planMetrics }
-                VStack(alignment: .leading, spacing: 16) { planMetrics }
-            }
+            planMetric("저장한 계획", value: "\(store.plans.count)개", symbol: "list.bullet.clipboard")
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
             .listRowBackground(MYMSStyle.ink)
         }
-    }
-
-    @ViewBuilder private var planMetrics: some View {
-        planMetric("저장한 계획", value: "\(store.plans.count)개", symbol: "list.bullet.clipboard")
-        planMetric("누적 포인트", value: "\(store.points) P", symbol: "bolt.fill")
     }
 
     private func planMetric(_ title: String, value: String, symbol: String) -> some View {

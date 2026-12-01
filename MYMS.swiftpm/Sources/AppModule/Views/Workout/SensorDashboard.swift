@@ -177,11 +177,6 @@ struct SensorDashboard: View {
             VStack(alignment: .leading, spacing: 10) {
                 LabeledContent("최근 방향", value: coach.lastGesture)
                 LabeledContent("근접 버튼", value: coach.proximityPressed ? "눌림" : "대기")
-                if coach.isSimulating && coach.connected {
-                    Toggle("보드 LED", isOn: Binding(get: { coach.ledOn }, set: { coach.setLED($0) }))
-                        .disabled(!coach.canControlLED)
-                    if let error = coach.deviceError { Text(error).foregroundStyle(.red) }
-                }
                 sensorHint("오른쪽은 시작·재개, 왼쪽은 일시정지, 위쪽은 다음 세트입니다. 일시정지 중 아래쪽으로 움직이면 운동을 종료합니다.")
             }
             .padding(.top, 12)
@@ -266,23 +261,10 @@ struct SensorConnectionCard: View {
                     VStack(alignment: .leading) { connectionActions }
                 }
 
-                if coach.connected {
-                    Toggle("보드 LED로 실물 확인", isOn: Binding(
-                        get: { coach.ledOn }, set: { coach.setLED($0) }
-                    ))
-                    .disabled(!coach.canControlLED)
-                    .font(.subheadline)
-                    Text(coach.canControlLED
-                         ? "스위치를 바꾼 뒤 내 보드의 LED가 바뀌는지 확인하세요. 표시 상태는 보드 응답 후 갱신됩니다."
-                         : "이 기기는 LED 확인 기능을 제공하지 않습니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 if let error = coach.deviceError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.orange)
                 }
-                Text("보드가 여러 대라면 LED를 켜서 내 기기를 확인하세요.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -343,7 +325,7 @@ struct SensorConnectionCard: View {
                         .disabled(!coach.canChooseDevice)
                     }
                 } footer: {
-                    Text("연결할 MYMS를 선택하세요. 같은 이름의 보드가 여러 대면 연결 후 LED로 구분할 수 있습니다.")
+                    Text("연결할 MYMS를 선택하세요.")
                 }
             }
             .navigationTitle("센서 선택")
