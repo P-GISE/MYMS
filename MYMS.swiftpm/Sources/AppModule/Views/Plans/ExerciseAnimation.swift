@@ -97,23 +97,25 @@ struct ExerciseIcon: View {
             let poses = exercise.demonstration
             // The moved pose identifies each exercise, except the push-up, which reads best with straight arms.
             let joints = exercise == .pushup ? poses.start : poses.end
-            let xs = joints.map(\.x), ys = joints.map(\.y)
-            // 74 units span the widest pose including its head.
-            let scale = min(size.width, size.height) / 74
-            let radius = 6.5 * scale
-            let left = leading ? radius - xs.min()! * scale : size.width / 2 - (xs.min()! + xs.max()!) / 2 * scale
-            func point(_ joint: CGPoint) -> CGPoint {
-                CGPoint(x: left + joint.x * scale,
-                        y: size.height / 2 + (joint.y - (ys.min()! + ys.max()!) / 2) * scale)
+            func limb(_ points: [CGPoint], width: Double) -> Path {
+                var path = Path()
+                path.addLines(points)
+                return path.strokedPath(StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
             }
-            var limbs = Path()
-            limbs.addLines(joints[0...4].map(point))
-            limbs.addLines([joints[1], joints[5], joints[6]].map(point))
-            context.stroke(limbs, with: .foreground,
-                           style: StrokeStyle(lineWidth: 7.5 * scale, lineCap: .round, lineJoin: .round))
-            let head = point(joints[0])
-            context.fill(Path(ellipseIn: CGRect(x: head.x - radius, y: head.y - radius,
-                                                width: radius * 2, height: radius * 2)), with: .foreground)
+            // Pictogram proportions: a thick torso, thinner limbs and a head set clear of the shoulders.
+            let neck = hypot(joints[0].x - joints[1].x, joints[0].y - joints[1].y) / 16.5
+            let head = CGRect(x: joints[1].x + (joints[0].x - joints[1].x) / neck - 7.5,
+                              y: joints[1].y + (joints[0].y - joints[1].y) / neck - 7.5, width: 15, height: 15)
+            let figure = [limb([joints[1], joints[2]], width: 13),
+                          limb([joints[2], joints[3], joints[4]], width: 9.5),
+                          limb([joints[1], joints[5], joints[6]], width: 7.5),
+                          Path(ellipseIn: head)]
+            let bounds = figure.dropFirst().reduce(figure[0].boundingRect) { $0.union($1.boundingRect) }
+            // 78 units span the widest pose.
+            let scale = min(size.width, size.height) / 78
+            let fit = CGAffineTransform(translationX: leading ? -bounds.minX * scale : size.width / 2 - bounds.midX * scale,
+                                        y: size.height / 2 - bounds.midY * scale).scaledBy(x: scale, y: scale)
+            for part in figure { context.fill(part.applying(fit), with: .foreground) }
         }
     }
 }

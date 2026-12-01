@@ -93,8 +93,8 @@ extension WorkoutHome {
             ExerciseIcon(exercise: record.workout.exercise)
                 .padding(5)
                 .frame(width: 44, height: 44)
-                .foregroundStyle(MYMSStyle.accent)
-                .background(MYMSStyle.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(MYMSStyle.lime)
+                .background(MYMSStyle.ink, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(record.date.formatted(date: .abbreviated, time: .shortened))
