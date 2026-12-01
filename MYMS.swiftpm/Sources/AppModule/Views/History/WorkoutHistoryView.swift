@@ -90,8 +90,8 @@ extension WorkoutHome {
 
     private func recordSummary(_ record: WorkoutRecord) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: record.workout.exercise.symbol)
-                .font(.title2)
+            ExerciseIcon(exercise: record.workout.exercise)
+                .padding(5)
                 .frame(width: 44, height: 44)
                 .foregroundStyle(MYMSStyle.accent)
                 .background(MYMSStyle.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))

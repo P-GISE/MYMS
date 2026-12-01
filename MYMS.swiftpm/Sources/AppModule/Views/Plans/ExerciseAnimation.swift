@@ -86,6 +86,38 @@ struct ExerciseAnimation: View {
     }
 }
 
+// SF Symbols has no push-up, squat or leg raise figure, so the icon is one pose of the guide animation.
+struct ExerciseIcon: View {
+    let exercise: Exercise
+    // Narrow poses otherwise sit inset from text they are stacked above.
+    var leading = false
+
+    var body: some View {
+        Canvas { context, size in
+            let poses = exercise.demonstration
+            // The moved pose identifies each exercise, except the push-up, which reads best with straight arms.
+            let joints = exercise == .pushup ? poses.start : poses.end
+            let xs = joints.map(\.x), ys = joints.map(\.y)
+            // 74 units span the widest pose including its head.
+            let scale = min(size.width, size.height) / 74
+            let radius = 6.5 * scale
+            let left = leading ? radius - xs.min()! * scale : size.width / 2 - (xs.min()! + xs.max()!) / 2 * scale
+            func point(_ joint: CGPoint) -> CGPoint {
+                CGPoint(x: left + joint.x * scale,
+                        y: size.height / 2 + (joint.y - (ys.min()! + ys.max()!) / 2) * scale)
+            }
+            var limbs = Path()
+            limbs.addLines(joints[0...4].map(point))
+            limbs.addLines([joints[1], joints[5], joints[6]].map(point))
+            context.stroke(limbs, with: .foreground,
+                           style: StrokeStyle(lineWidth: 7.5 * scale, lineCap: .round, lineJoin: .round))
+            let head = point(joints[0])
+            context.fill(Path(ellipseIn: CGRect(x: head.x - radius, y: head.y - radius,
+                                                width: radius * 2, height: radius * 2)), with: .foreground)
+        }
+    }
+}
+
 private extension Exercise {
     // Joint order is head, shoulder, hip, knee, foot, elbow, hand.
     var demonstration: (start: [CGPoint], end: [CGPoint]) {

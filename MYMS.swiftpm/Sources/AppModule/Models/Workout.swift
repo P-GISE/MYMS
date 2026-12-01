@@ -20,16 +20,6 @@ enum Exercise: String, Codable, CaseIterable {
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .pushup: "figure.strengthtraining.traditional"
-        case .squat: "figure.strengthtraining.functional"
-        case .legRaise: "figure.core.training"
-        case .bridge: "figure.cooldown"
-        case .kneeRaise: "figure.core.training"
-        }
-    }
-
     var returnDepth: Double { self == .pushup ? 0.15 : 0.10 }
 
     func depth(for level: Level) -> Double {
