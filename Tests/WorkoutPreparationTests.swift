@@ -26,7 +26,7 @@ final class WorkoutPreparationTests: XCTestCase {
         XCTAssertNil(coach.workoutWarning)
     }
 
-    @MainActor func testOnlyPushupAndSquatAreAvailableWithoutBreakingLegacyRecords() throws {
+    @MainActor func testSupportedExercisesPreserveLegacyRecordDecoding() throws {
         XCTAssertEqual(Exercise.availableCases, [.pushup, .squat, .legRaise])
         XCTAssertEqual(try JSONDecoder().decode(Exercise.self, from: Data("\"힙 브리지\"".utf8)), .bridge)
         let coach = Coach()
@@ -37,7 +37,7 @@ final class WorkoutPreparationTests: XCTestCase {
         XCTAssertFalse(coach.hasSelectedWorkout)
     }
 
-    @MainActor func testPersonalDistanceReferenceIsOnlyRequiredForRealPushupsAndSquats() {
+    @MainActor func testPersonalDistanceReferenceIsRequiredForSupportedRealDistanceExercises() {
         let coach = Coach()
         defer { coach.stopConnection() }
         coach.select(Workout())
@@ -57,8 +57,8 @@ final class WorkoutPreparationTests: XCTestCase {
     }
 
     func testPersonalDistanceReferenceRejectsSmallExcursionAndCountsOnlyFullReturn() {
-        XCTAssertNil(DistanceCalibration(exercise: .squat, topMM: 600, bottomMM: 500))
-        let reference = DistanceCalibration(exercise: .squat, topMM: 800, bottomMM: 420)!
+        XCTAssertNil(DistanceCalibration(exercise: .squat, startMM: 600, targetMM: 500))
+        let reference = DistanceCalibration(exercise: .squat, startMM: 800, targetMM: 420)!
         var counter = CalibratedDistanceCounter()
         XCTAssertNil(counter.observe(800, at: 0, reference: reference))
         XCTAssertNil(counter.observe(700, at: 0.2, reference: reference))

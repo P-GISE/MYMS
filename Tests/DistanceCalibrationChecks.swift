@@ -2,17 +2,17 @@ import Foundation
 
 @main struct DistanceCalibrationChecks {
     static func main() {
-        let reference = DistanceCalibration(exercise: .squat, topMM: 800, bottomMM: 420)!
+        let reference = DistanceCalibration(exercise: .squat, startMM: 800, targetMM: 420)!
         assert(reference.toleranceMM == 30)
-        assert(reference.isAtTop(770) && reference.isAtTop(830))
-        assert(!reference.isAtTop(769) && !reference.isAtTop(831))
-        assert(reference.isAtBottom(450) && !reference.isAtBottom(451))
-        assert(reference.isAtBottom(380) && !reference.isAtBottom(0))
-        assert(!reference.hasDepartedTop(740) && reference.hasDepartedTop(739))
-        assert(DistanceCalibration(exercise: .pushup, topMM: 400, bottomMM: 100)!.toleranceMM == 20)
-        assert(DistanceCalibration(exercise: .squat, topMM: 500, bottomMM: 400) == nil)
-        assert(DistanceCalibration(exercise: .squat, topMM: .nan, bottomMM: 200) == nil)
-        assert(DistanceCalibration(exercise: .bridge, topMM: 500, bottomMM: 100) == nil)
+        assert(reference.isAtStart(770) && reference.isAtStart(830))
+        assert(!reference.isAtStart(769) && !reference.isAtStart(831))
+        assert(reference.isAtTarget(450) && !reference.isAtTarget(451))
+        assert(reference.isAtTarget(380) && !reference.isAtTarget(0))
+        assert(!reference.hasDepartedStart(740) && reference.hasDepartedStart(739))
+        assert(DistanceCalibration(exercise: .pushup, startMM: 400, targetMM: 100)!.toleranceMM == 20)
+        assert(DistanceCalibration(exercise: .squat, startMM: 500, targetMM: 400) == nil)
+        assert(DistanceCalibration(exercise: .squat, startMM: .nan, targetMM: 200) == nil)
+        assert(DistanceCalibration(exercise: .bridge, startMM: 500, targetMM: 100) == nil)
         var capture = DistanceReferenceCapture(startedAt: 0)
         for i in 0..<20 { assert(capture.observe(800 + Double(i % 3), at: Double(i)/10) == nil) }
         assert(capture.observe(801, at: 2) == 801)
@@ -40,17 +40,17 @@ import Foundation
         _ = counter.observe(700, at: 2.2, reference: reference)
         _ = counter.observe(420, at: 2.4, reference: reference)
         assert(counter.observe(800, at: 3.5, reference: reference) == nil)
-        let leg = DistanceCalibration(exercise: .legRaise, topMM: 100, bottomMM: 300)!
+        let leg = DistanceCalibration(exercise: .legRaise, startMM: 100, targetMM: 300)!
         assert(leg.toleranceMM == 30)
-        assert(leg.hasDepartedTop(161) && !leg.hasDepartedTop(160))
-        assert(leg.isAtBottom(270) && !leg.isAtBottom(269))
-        assert(!leg.isAtBottom(1200))
+        assert(leg.hasDepartedStart(161) && !leg.hasDepartedStart(160))
+        assert(leg.isAtTarget(270) && !leg.isAtTarget(269))
+        assert(!leg.isAtTarget(1200))
         var legCounter = CalibratedDistanceCounter()
         for (mm,time) in [(100.0,0.0),(180,0.2),(300,0.4),(180,0.6)] {
             assert(legCounter.observe(mm, at: time, reference: leg) == nil)
         }
         assert(legCounter.observe(100, at: 0.8, reference: leg) == .valid)
-        assert(DistanceCalibration(exercise: .legRaise, topMM: 300, bottomMM: 100) == nil)
+        assert(DistanceCalibration(exercise: .legRaise, startMM: 300, targetMM: 100) == nil)
         print("Distance calibration checks passed")
     }
 }

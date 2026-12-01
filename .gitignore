@@ -4,3 +4,8 @@
 DerivedData/
 .build/
 build/
+
+# Generated editor and Python state
+**/.swiftpm/
+__pycache__/
+*.py[cod]

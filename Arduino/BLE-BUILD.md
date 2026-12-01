@@ -1,10 +1,12 @@
 # Nano 33 BLE 동시 통신 빌드
 
-검증 구성: Arduino Nano 33 BLE Sense Rev2, arduino:mbed_nano 4.6.0, ArduinoBLE 2.1.1, Windows BLE 검사. 스케치의 센서 UUID와 10Hz 전송 주기는 바꾸지 않습니다.
+검증 구성: Arduino Nano 33 BLE Sense Rev2, arduino:mbed_nano 4.6.0. Mac에서는 ArduinoBLE 2.1.0으로 컴파일·업로드했고, 이전 Windows BLE 실험은 2.1.1을 사용했습니다. 스케치의 센서 UUID와 10Hz 전송 주기는 바꾸지 않습니다.
 
 ## 빌드·업로드
 
-저장소 루트 PowerShell에서 실행합니다.
+Mac 또는 Python 환경에서는 저장소 루트에서 `python3 Arduino/build.py`로 컴파일합니다. 실제 업로드는 `python3 Arduino/build.py --upload --port /dev/cu.usbmodem101`처럼 포트를 지정합니다. `--cli`, `--library`로 경로를 바꿀 수 있습니다. 설치 라이브러리는 보존하며 아래 PowerShell 스크립트와 동일한 HCI 소스 해시·보정을 사용합니다.
+
+Windows PowerShell에서는 다음과 같이 실행합니다.
 
 ```powershell
 .\Arduino\build-and-upload.ps1 -Upload -Port COM5
@@ -31,3 +33,13 @@ python Tests/ble/hardware_identity_check.py
 ```
 
 수정 전 동시 통신은 17회 읽기 후 시간 초과였습니다. 최종 비재진입 보정 빌드에서 동시 읽기·알림 3회와 LED 반복 제어 3회가 모두 통과했습니다. 매 회 재연결했으며 총 234회 읽기에 성공했습니다. 고유 ID 재연결 검사도 2회 통과했습니다. 초기 후보 빌드의 통과와 최종 빌드 검사는 구분합니다. iOS Swift 빌드와 실제 iPad 화면/장시간 무선 안정성은 별도 확인이 필요합니다.
+
+## 재현에 필요한 라이브러리 버전
+
+Arduino IDE Library Manager에서 ArduinoBLE **2.1.0**을 선택하면 현재 Mac 검증 환경과 맞습니다. 이전 Windows 환경의 2.1.1도 같은 HCI.cpp를 사용합니다. 최신 버전을 무조건 설치하는 방식은 이 보정 빌드의 재현 절차가 아닙니다.
+
+두 공식 태그의 `src/utility/HCI.cpp`를 다시 내려받아 확인한 SHA-256:
+
+`8a74bc8d33f5b676c05c382ca7e19f7f5549e2e5ecfebb0b4f52ff8549513a6f`
+
+출처: [ArduinoBLE 2.1.0](https://github.com/arduino-libraries/ArduinoBLE/tree/2.1.0), [ArduinoBLE 2.1.1](https://github.com/arduino-libraries/ArduinoBLE/tree/2.1.1). 버전 이름만으로 보정을 적용하지 않고 파일 해시와 수정 위치를 함께 확인합니다. 설치 라이브러리 자체는 수정하지 않습니다.
