@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkoutHome: View {
     @Environment(\.dynamicTypeSize) var typeSize
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ScaledMetric(relativeTo: .largeTitle) var repFontSize = 68.0
     @StateObject var coach = Coach()
     @StateObject var store: WorkoutStore
@@ -101,16 +102,14 @@ struct WorkoutHome: View {
                 ForEach(WorkoutDestination.allCases) { destination in
                     Tab(destination.title, systemImage: destination.symbol, value: destination) {
                         page(for: destination)
+                            .toolbarVisibility(showsSidebar ? .hidden : .automatic, for: .tabBar)
+                            .background(TabLeadingInset(width: showsSidebar ? sidebarWidth : 0))
                     }
                 }
             }
-            .tabViewStyle(.sidebarAdaptable)
-            .tabViewSidebarHeader {
-                MYMSWordmark()
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(MYMSStyle.ink, in: RoundedRectangle(cornerRadius: 14))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            .tabViewStyle(.tabBarOnly)
+            .overlay(alignment: .leading) {
+                if showsSidebar { sidebar }
             }
         } else {
             TabView(selection: $tab) {
@@ -120,6 +119,45 @@ struct WorkoutHome: View {
                         .tag(destination)
                 }
             }
+        }
+    }
+
+    // The system tab sidebar has a fixed width, so wide iPad windows show this narrower one over a hidden tab bar.
+    private var showsSidebar: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
+
+    private var sidebarWidth: CGFloat { 240 }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MYMSWordmark()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(MYMSStyle.ink, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.bottom, 12)
+            ForEach(WorkoutDestination.allCases) { destination in
+                Button { tab = destination } label: {
+                    Label {
+                        Text(destination.title)
+                    } icon: {
+                        Image(systemName: destination.symbol).foregroundStyle(MYMSStyle.accent).frame(width: 28)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(tab == destination ? Color(uiColor: .tertiarySystemFill) : .clear,
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == destination ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(width: sidebarWidth)
+        .background {
+            MYMSStyle.canvas.overlay(Color(uiColor: .secondarySystemFill)).ignoresSafeArea()
         }
     }
 
@@ -162,6 +200,29 @@ struct WorkoutHome: View {
         .disabled(!store.loaded || coach.persistenceError != nil)
         Button("진행 기록 버리기", role: .destructive) { confirmProgressDiscard = true }
             .buttonStyle(.bordered)
+    }
+}
+
+// Reserves the tab controller's leading edge for the sidebar drawn over it. SwiftUI forwards no leading inset
+// to the tab controller, and a column beside the tab view costs navigation bars their leading margin.
+private struct TabLeadingInset: UIViewControllerRepresentable {
+    let width: CGFloat
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.width = width }
+
+    final class Controller: UIViewController {
+        var width: CGFloat = 0 { didSet { apply() } }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            apply()
+        }
+
+        private func apply() {
+            guard let tabs = tabBarController, tabs.additionalSafeAreaInsets.left != width else { return }
+            tabs.additionalSafeAreaInsets.left = width
+        }
     }
 }
 
