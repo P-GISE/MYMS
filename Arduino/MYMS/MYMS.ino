@@ -16,6 +16,31 @@ BLEFloatCharacteristic brightness("19B10009-E8F2-537E-4F6C-D104768A1214", BLERea
 BLECharacteristic accelerationVector("19B1000A-E8F2-537E-4F6C-D104768A1214", BLERead | BLENotify, 12, true);
 BLECharacteristic deviceIdentity("19B1000B-E8F2-537E-4F6C-D104768A1214", BLERead, 16, true);
 char hardwareID[17];
+BLEByteCharacteristic workoutFeedback("19B1000C-E8F2-537E-4F6C-D104768A1214", BLEWrite);
+bool feedbackActive = false;
+bool feedbackFailed = false;
+unsigned long feedbackStarted = 0;
+
+void stopWorkoutFeedback() {
+  for (int pin = 2; pin <= 9; pin++) digitalWrite(pin, LOW);
+  noTone(10);
+  digitalWrite(10, LOW);
+  feedbackActive = false;
+}
+
+void showWorkoutFeedback(uint8_t result) {
+  if (result != 1 && result != 2) return;
+  stopWorkoutFeedback();
+  feedbackFailed = result == 2;
+  const int first = feedbackFailed ? 2 : 6;
+  for (int pin = first; pin < first + 4; pin++) digitalWrite(pin, HIGH);
+  if (feedbackFailed) tone(10, 1000);
+  feedbackStarted = millis();
+  feedbackActive = true;
+  Serial.print("workout_feedback=");
+  Serial.println(result);
+}
+char advertisedName[22];
 VL53L0X tof;
 bool distanceAvailable = false;
 bool gestureAvailable = false;
@@ -33,6 +58,10 @@ unsigned long lastReport = 0;
 
 void setup() {
   Serial.begin(115200);
+  for (int pin = 2; pin <= 10; pin++) {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, LOW);
+  }
   Wire.begin();
   tof.setTimeout(50);
   // A missing optional distance sensor must not prevent BLE advertising.
@@ -54,8 +83,8 @@ void setup() {
   snprintf(hardwareID, sizeof(hardwareID), "%08lX%08lX",
            static_cast<unsigned long>(NRF_FICR->DEVICEID[1]),
            static_cast<unsigned long>(NRF_FICR->DEVICEID[0]));
-  BLE.setLocalName("MYMS");
-  BLE.setDeviceName("MYMS");
+  snprintf(advertisedName, sizeof(advertisedName), "MYMS-%s", hardwareID);
+  BLE.setLocalName(advertisedName);
   BLE.setAdvertisedService(fitness);
   fitness.addCharacteristic(acceleration);
   fitness.addCharacteristic(button);
@@ -65,6 +94,7 @@ void setup() {
   fitness.addCharacteristic(brightness);
   fitness.addCharacteristic(accelerationVector);
   fitness.addCharacteristic(deviceIdentity);
+  fitness.addCharacteristic(workoutFeedback);
   BLE.addService(fitness);
   deviceIdentity.writeValue(reinterpret_cast<const uint8_t *>(hardwareID), 16);
   Serial.print("arduino_id=");
@@ -81,6 +111,15 @@ void setup() {
 
 void loop() {
   BLE.poll();
+  if (workoutFeedback.written() && BLE.connected()) showWorkoutFeedback(workoutFeedback.value());
+  if (feedbackActive) {
+    const unsigned long elapsed = millis() - feedbackStarted;
+    if (!BLE.connected() || elapsed >= 800) stopWorkoutFeedback();
+    else if (feedbackFailed && elapsed >= 250) {
+      noTone(10);
+      digitalWrite(10, LOW);
+    }
+  }
   if (led.written()) {
     const uint8_t requested = led.value();
     if (requested <= 1) {
