@@ -33,21 +33,20 @@ struct ExerciseGuide: View {
                 }
                 Section("센서 배치와 시작 자세") {
                     Text(plan.exercise.placement)
-                    Text("운동을 시작하면 앱이 2초 동안 시작 높이를 측정합니다. 화면에 ‘운동 중’이 표시될 때까지 첫 자세를 유지하세요.")
+                    Text("실제 ToF 운동은 운동 화면의 ‘거리 보정’에서 두 자세를 먼저 측정하세요. 측정 버튼을 누르면 5초 준비 후 2초간 측정합니다. 운동 시작 후에는 보정한 시작 높이를 2초간 유지하세요.")
                     if let note = plan.exercise.measurementNote {
                         Label(note, systemImage: "info.circle")
                             .foregroundStyle(.secondary)
                     }
                 }
-                Section {
-                    ForEach(Level.allCases, id: \.self) { level in
-                        LabeledContent(level.title, value: plan.exercise.depth(for: level).formatted(.percent))
-                            .fontWeight(level == plan.level ? .semibold : .regular)
-                    }
-                } header: {
-                    Text("난이도별 거리 변화 기준")
-                } footer: {
-                    Text("시작 거리보다 센서에 해당 비율만큼 가까워졌다가, 시작 거리와의 차이가 \(plan.exercise.returnDepth.formatted(.percent)) 이하로 돌아오면 1회로 셉니다. 앱은 센서 거리로 횟수를 판정합니다.")
+                Section("개인 거리 기준") {
+                    Text(plan.exercise == .legRaise
+                         ? "다리를 들어 올려 목표 거리 범위에 도달하고 낮춘 시작 높이로 돌아오면 1회입니다."
+                         : "보정한 깊이에 도달한 뒤 시작 높이로 돌아오면 1회입니다.")
+                    Text("임시 허용치 \(plan.exercise == .pushup ? "2" : "3") cm · 실제 자세와 거리값으로 검증이 필요합니다.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("시연은 가상 거리값으로 동작하며, IMU 동작 테스트는 별도 측정 방식입니다.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .scrollContentBackground(.hidden)

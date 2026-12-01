@@ -3,6 +3,23 @@ import Combine
 @testable import MYMS
 
 final class SimulationHistoryTests: XCTestCase {
+    @MainActor func testLegRaisePlansAndRecordsRemainLocalDuringServerRefresh() {
+        var leg = Workout()
+        leg.exercise = .legRaise
+        var remote = Workout()
+        remote.id = leg.id
+        XCTAssertFalse(leg.exercise.supportsCloudSync)
+        XCTAssertTrue(Workout().exercise.supportsCloudSync)
+        let merged = WorkoutStore.mergeRemotePlans([remote], local: [leg])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.exercise, .legRaise)
+        var record = WorkoutRecord(workout: leg, reps: 1, sets: 0, seconds: 10, points: 0)
+        record.measurementSource = "ToF 거리"
+        XCTAssertTrue(record.isLocalOnly)
+        XCTAssertEqual(WorkoutStore.mergeRemoteRecords([], local: [record]).map(\.id), [record.id])
+        XCTAssertEqual(WorkoutStatistics.Source.exercise.records(from: [record]).count, 1)
+    }
+
     func testStatisticsSwitchSeparatesExerciseSimulationAndIMU() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

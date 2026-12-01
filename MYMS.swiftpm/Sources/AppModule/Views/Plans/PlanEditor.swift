@@ -11,7 +11,7 @@ struct PlanEditor: View {
         let base: Int
         switch plan.exercise {
         case .pushup: base = 5
-        case .squat: base = 8
+        case .squat, .legRaise: base = 8
         case .bridge: base = 7
         case .kneeRaise: base = 6
         }
@@ -30,14 +30,18 @@ struct PlanEditor: View {
                     Picker("종류", selection: $plan.exercise) {
                         // Text only: with an icon in the items, the open menu ignores taps while a sensor or
                         // simulation makes Coach re-render the app ten times a second.
-                        ForEach(Exercise.allCases, id: \.self) { exercise in
+                        ForEach(Exercise.availableCases, id: \.self) { exercise in
                             Text(exercise.rawValue).tag(exercise)
                         }
                     }
                     Picker("난이도", selection: $plan.level) {
                         ForEach(Level.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    LabeledContent("깊이 기준", value: plan.exercise.depth(for: plan.level).formatted(.percent))
+                    LabeledContent("ToF 기준", value: "운동 화면에서 두 자세 보정")
+                    if plan.exercise == .legRaise {
+                        Text("바닥 센서가 허벅지를 계속 읽는 위치로 맞추세요. 계획·기록은 이 기기에 저장합니다.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 Section("세트 구성") {
                     Stepper("세트당 목표  \(plan.target)회", value: $plan.target, in: 1...100)
@@ -62,6 +66,9 @@ struct PlanEditor: View {
                          : "선택한 운동과 경험에 따른 시작값입니다. 적용 후 직접 바꿀 수 있습니다.")
                 }
             }
+            .onChange(of: plan.exercise) { _, exercise in
+                if exercise == .legRaise { plan.target = 8; plan.sets = 3; plan.rest = 30 }
+            }
             .scrollContentBackground(.hidden)
             .background(MYMSStyle.canvas)
             .navigationTitle("운동 계획 설정")
@@ -69,6 +76,7 @@ struct PlanEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("저장") { onSave(plan); dismiss() }
+                        .disabled(!plan.exercise.isAvailable)
                 }
             }
         }

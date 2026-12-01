@@ -2,6 +2,72 @@ import XCTest
 @testable import MYMS
 
 final class WorkoutPreparationTests: XCTestCase {
+    @MainActor func testUnexpectedSensorLossWarnsButManualDisconnectStaysQuiet() {
+        let coach = Coach()
+        defer { coach.stopConnection() }
+        coach.reportSensorConnectionIssue()
+        XCTAssertEqual(coach.workoutWarning, .sensorConnection)
+        coach.disconnectDevice()
+        XCTAssertNil(coach.workoutWarning)
+        coach.reportSensorConnectionIssue()
+        XCTAssertNil(coach.workoutWarning, "Late callbacks after user disconnect must stay quiet")
+    }
+
+    @MainActor func testCountingFailureWarningCanBeDismissedAndSimulationDoesNotWarn() {
+        let coach = Coach()
+        defer { coach.stopConnection() }
+        coach.reportCountingFailure("목표 범위 미달")
+        XCTAssertEqual(coach.workoutWarning, .countingFailed("목표 범위 미달"))
+        coach.dismissWorkoutWarning()
+        XCTAssertNil(coach.workoutWarning)
+        coach.setSimulation(true)
+        coach.reportCountingFailure("목표 범위 미달")
+        coach.reportSensorConnectionIssue()
+        XCTAssertNil(coach.workoutWarning)
+    }
+
+    @MainActor func testOnlyPushupAndSquatAreAvailableWithoutBreakingLegacyRecords() throws {
+        XCTAssertEqual(Exercise.availableCases, [.pushup, .squat, .legRaise])
+        XCTAssertEqual(try JSONDecoder().decode(Exercise.self, from: Data("\"힙 브리지\"".utf8)), .bridge)
+        let coach = Coach()
+        defer { coach.stopConnection() }
+        var legacy = Workout()
+        legacy.exercise = .kneeRaise
+        coach.select(legacy)
+        XCTAssertFalse(coach.hasSelectedWorkout)
+    }
+
+    @MainActor func testPersonalDistanceReferenceIsOnlyRequiredForRealPushupsAndSquats() {
+        let coach = Coach()
+        defer { coach.stopConnection() }
+        coach.select(Workout())
+        XCTAssertTrue(coach.requiresPersonalDistanceCalibration)
+        XCTAssertFalse(coach.canCaptureDistanceReference)
+        coach.setSimulation(true)
+        XCTAssertFalse(coach.requiresPersonalDistanceCalibration)
+        XCTAssertFalse(coach.canCaptureDistanceReference)
+        coach.setSimulation(false)
+        coach.setMeasurementMode(.acceleration)
+        XCTAssertFalse(coach.requiresPersonalDistanceCalibration)
+        coach.setMeasurementMode(.distance)
+        var other = Workout()
+        other.exercise = .bridge
+        coach.select(other)
+        XCTAssertEqual(coach.workout.exercise, .pushup, "Removed exercises cannot replace a selected plan")
+    }
+
+    func testPersonalDistanceReferenceRejectsSmallExcursionAndCountsOnlyFullReturn() {
+        XCTAssertNil(DistanceCalibration(exercise: .squat, topMM: 600, bottomMM: 500))
+        let reference = DistanceCalibration(exercise: .squat, topMM: 800, bottomMM: 420)!
+        var counter = CalibratedDistanceCounter()
+        XCTAssertNil(counter.observe(800, at: 0, reference: reference))
+        XCTAssertNil(counter.observe(700, at: 0.2, reference: reference))
+        XCTAssertNil(counter.observe(450, at: 0.4, reference: reference))
+        XCTAssertNil(counter.observe(600, at: 0.6, reference: reference))
+        XCTAssertEqual(counter.observe(770, at: 0.8, reference: reference), .valid)
+        XCTAssertNil(counter.observe(800, at: 0.9, reference: reference))
+    }
+
     @MainActor func testUnselectedDefaultWorkoutCannotStartEvenWhenMeasurementIsReady() {
         let coach = Coach()
         defer { coach.stopConnection() }

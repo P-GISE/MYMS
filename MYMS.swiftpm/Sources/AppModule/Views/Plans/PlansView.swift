@@ -5,7 +5,7 @@ extension WorkoutHome {
         NavigationStack {
             List {
                 if store.loaded {
-                    if store.plans.isEmpty {
+                    if availablePlans.isEmpty {
                         Section {
                             VStack(alignment: .leading, spacing: 14) {
                                 Image(systemName: "list.bullet.clipboard")
@@ -29,7 +29,7 @@ extension WorkoutHome {
                     } else {
                         planSummary
                         Section("내 계획") {
-                            ForEach(store.plans) { plan in
+                            ForEach(availablePlans) { plan in
                                 planRow(plan)
                             }
                         }
@@ -41,7 +41,7 @@ extension WorkoutHome {
             .background(MYMSStyle.canvas)
             .navigationTitle("운동 계획")
             .toolbar {
-                if !store.plans.isEmpty {
+                if !availablePlans.isEmpty {
                     Button("운동 계획 추가", systemImage: "plus") { editing = Workout() }
                         .disabled(!store.loaded)
                 }
@@ -73,7 +73,7 @@ extension WorkoutHome {
     }
     private var planSummary: some View {
         Section {
-            planMetric("저장한 계획", value: "\(store.plans.count)개", symbol: "list.bullet.clipboard")
+            planMetric("저장한 계획", value: "\(availablePlans.count)개", symbol: "list.bullet.clipboard")
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
@@ -168,7 +168,7 @@ extension WorkoutHome {
     }
 
     private func prepare(_ plan: Workout) {
-        guard coach.canSelect, let current = store.plans.first(where: { $0.id == plan.id }) else { return }
+        guard coach.canSelect, plan.exercise.isAvailable, let current = store.plans.first(where: { $0.id == plan.id }) else { return }
         coach.select(current)
         guide = nil
         tab = .workout

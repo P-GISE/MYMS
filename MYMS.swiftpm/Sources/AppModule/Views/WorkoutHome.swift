@@ -26,8 +26,11 @@ struct WorkoutHome: View {
     @State var deleting: Workout?
     @State var deletingRecord: WorkoutRecord?
 
+    var availablePlans: [Workout] { store.plans.filter { $0.exercise.isAvailable } }
+
     var body: some View {
         navigation
+            .overlay { WorkoutWarningOverlay(coach: coach) }
             .tint(MYMSStyle.accent)
             .task {
                 coach.onCheckpoint = { [store] progress in

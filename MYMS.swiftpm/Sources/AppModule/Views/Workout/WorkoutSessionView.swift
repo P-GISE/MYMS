@@ -89,7 +89,7 @@ extension WorkoutHome {
                 ProgressView("운동 계획을 불러오는 중")
             } else if coach.recoveryCandidate != nil {
                 Label("먼저 진행 중인 운동을 복구하거나 버려 주세요.", systemImage: "arrow.counterclockwise")
-            } else if store.plans.isEmpty {
+            } else if availablePlans.isEmpty {
                 Label("아직 추가한 운동이 없어요", systemImage: "list.bullet.clipboard")
                     .font(.headline)
                 Text("횟수와 세트를 정한 뒤 운동을 시작하세요.")
@@ -104,7 +104,7 @@ extension WorkoutHome {
             } else {
                 Text(coach.hasSelectedWorkout ? "선택한 운동" : "운동할 계획을 선택하세요")
                     .font(.headline)
-                WorkoutPlanPicker(plans: store.plans, selectedID: coach.selectedWorkoutID,
+                WorkoutPlanPicker(plans: availablePlans, selectedID: coach.selectedWorkoutID,
                                   isEnabled: coach.canSelect) { coach.select($0) }
                     .equatable()
             }
@@ -122,10 +122,21 @@ extension WorkoutHome {
 
     private var compactMeasurementSummary: some View {
         HStack(spacing: 12) {
-            Label(coach.isSimulating ? "센서 없이 시연 · 기록 저장 / 0 P" : coach.connection,
-                  systemImage: coach.isSimulating ? "play.rectangle" : "sensor.tag.radiowaves.forward")
+            if coach.requiresPersonalDistanceCalibration {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let mm = coach.latestDistance {
+                        Text("거리 \(mm / 10, specifier: "%.1f") cm").monospacedDigit()
+                    } else { Text("거리 수신 대기") }
+                    Text(coach.currentDistanceReference == nil ? "두 자세 보정 필요" : "개인 거리 기준 적용 중")
+                        .foregroundStyle(.secondary)
+                }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                DistanceReferenceButton(coach: coach)
+            } else {
+                Label(coach.isSimulating ? "센서 없이 시연 · 기록 저장 / 0 P" : coach.connection,
+                      systemImage: coach.isSimulating ? "play.rectangle" : "sensor.tag.radiowaves.forward")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Spacer(minLength: 0)
             Button { tab = .sensors } label: {
                 Label("센서 설정", systemImage: "slider.horizontal.3")
@@ -141,7 +152,7 @@ extension WorkoutHome {
             Text(coach.phase.rawValue)
                 .font(.subheadline.bold()).foregroundStyle(MYMSStyle.lime)
             Text(coach.workout.exercise.rawValue).font(.title2.bold())
-            Text("\(coach.workout.level.title) · 세트 \(coach.set) / \(coach.workout.sets)")
+            Text("\(coach.requiresPersonalDistanceCalibration ? "개인 거리 기준" : coach.workout.level.title) · 세트 \(coach.set) / \(coach.workout.sets)")
                 .font(.subheadline)
             let counterLayout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
@@ -166,11 +177,18 @@ extension WorkoutHome {
                 }
             }
             if coach.phase == .paused && !coach.isSimulating {
-                Text("센서를 연결한 뒤 재개를 눌러주세요. 앱이 꺼져 있거나 센서 연결이 끊긴 동안의 동작은 집계되지 않습니다.")
+                Text(coach.requiresPersonalDistanceCalibration && coach.currentDistanceReference == nil
+                     ? "센서를 연결하고 거리 보정을 마친 뒤 재개를 눌러주세요."
+                     : "센서를 연결한 뒤 재개를 눌러주세요. 앱이 꺼져 있거나 센서 연결이 끊긴 동안의 동작은 집계되지 않습니다.")
                     .font(.footnote)
             }
+            if coach.requiresPersonalDistanceCalibration, let reference = coach.currentDistanceReference {
+                Text("시작 \(reference.topMM / 10, specifier: "%.1f") · 목표 \(reference.bottomMM / 10, specifier: "%.1f") cm · 허용 \(reference.toleranceMM / 10, specifier: "%.0f") cm")
+                    .font(.caption).monospacedDigit()
+                if coach.phase == .calibrating { Text("보정한 시작 높이를 2초간 유지하세요").font(.footnote) }
+            }
             if coach.shallow {
-                Text("동작 범위를 조금 더 늘려 보세요").foregroundStyle(.yellow)
+                Text(coach.workout.exercise == .legRaise ? "보정한 목표 거리 범위를 확인하고 천천히 움직여 보세요" : "동작 범위를 조금 더 늘려 보세요").foregroundStyle(.yellow)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -188,6 +206,10 @@ extension WorkoutHome {
                 LabeledContent(summary.isSimulation ? "시연 횟수" : "유효 횟수", value: "\(summary.reps)회")
                 LabeledContent("완료 세트", value: "\(summary.sets) / \(summary.workout.sets)")
                 LabeledContent("경과 시간", value: "\(summary.seconds)초")
+                if !summary.workout.exercise.supportsCloudSync {
+                    Label("이 기기에 저장하는 운동 기록", systemImage: "internaldrive")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let saved = store.records.first(where: { $0.id == summary.id }) {
                     LabeledContent("획득 포인트", value: "\(saved.points) P")
                     Label(saved.isSimulation ? "시연 기록을 저장했습니다" : "운동 기록을 저장했습니다", systemImage: "checkmark.circle.fill")
@@ -568,6 +590,131 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
         coordinator.queue.async {
             coordinator.output.setSampleBufferDelegate(nil, queue: nil)
             coordinator.session.stopRunning()
+        }
+    }
+}
+
+
+private struct DistanceReferenceButton: View {
+    @ObservedObject var coach: Coach
+    @State private var showing = false
+    var body: some View {
+        Button("거리 보정") { showing = true }
+            .buttonStyle(.bordered)
+            .font(.caption)
+            .disabled(!(coach.canSelect || coach.phase == .paused || (coach.phase == .resting && coach.restInterrupted)))
+            .sheet(isPresented: $showing) { DistanceReferenceSheet(coach: coach) }
+    }
+}
+
+private struct DistanceReferenceSheet: View {
+    @ObservedObject var coach: Coach
+    @Environment(\.dismiss) private var dismiss
+    @State private var checkedPosture = false
+    private var squat: Bool { coach.workout.exercise == .squat }
+    private var legRaise: Bool { coach.workout.exercise == .legRaise }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(coach.workout.exercise.rawValue).font(.title2.bold())
+                    Text(coach.workout.exercise.placement)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let mm = coach.latestDistance {
+                            Text("\(mm / 10, specifier: "%.1f") cm")
+                                .font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit()
+                        } else { Text("거리 수신 대기").font(.title2) }
+                        Text("센서 측정면 기준 거리 · 바닥 높이와는 차이가 있습니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(coach.connection).font(.caption).foregroundStyle(.secondary)
+                    }
+                    GroupBox("1. 시작 자세") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(legRaise ? "누워서 다리를 낮춘 자세를 유지하세요. 다리가 센서에 닿지 않게 하세요."
+                                 : (squat ? "똑바로 선 자세를 2초간 유지하세요." : "팔을 펴고 몸통을 일직선으로 유지하세요."))
+                            if let top = coach.pendingTopDistanceMM ?? coach.currentDistanceReference?.topMM {
+                                Text("시작 기준 \(top / 10, specifier: "%.1f") cm").monospacedDigit()
+                            }
+                            Button("시작 자세 측정 · 5초 후 시작") { coach.beginDistanceReference(.top) }
+                                .buttonStyle(.borderedProminent).disabled(!coach.canCaptureDistanceReference)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    GroupBox(legRaise ? "2. 들어 올린 자세" : "2. 내려간 자세") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(legRaise ? "허리가 들리지 않는 범위에서 양다리를 들어 올리세요. 센서가 허벅지를 계속 읽고 시작 자세보다 거리가 늘어나는지 확인하세요."
+                                 : (squat ? "측면에서 허벅지가 바닥과 평행한지 확인하세요. 발바닥을 바닥에 유지하고 무릎은 발끝 방향을 향하게 합니다."
+                                 : "몸통을 일직선으로 유지하며 가슴을 바닥 가까이 내리세요. 센서에 닿지 않게 하세요."))
+                            Toggle("측면 영상으로 기준 자세를 확인했어요", isOn: $checkedPosture)
+                            if let reference = coach.currentDistanceReference {
+                                Text("목표 기준 \(reference.bottomMM / 10, specifier: "%.1f") cm").monospacedDigit()
+                            }
+                            Button(legRaise ? "들어 올린 자세 측정 · 5초 후 시작" : "내려간 자세 측정 · 5초 후 시작") { coach.beginDistanceReference(.bottom) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!coach.canCaptureDistanceReference || coach.pendingTopDistanceMM == nil || !checkedPosture)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if coach.referencePreparationRemaining > 0 {
+                        Text("\(coach.referencePreparationRemaining)초 뒤 측정합니다. 자세를 잡고 2초간 유지하세요.")
+                            .font(.headline).monospacedDigit()
+                    } else if let point = coach.referenceCapturePoint {
+                        ProgressView(point == .top ? "시작 자세를 유지하세요" : (legRaise ? "들어 올린 자세를 유지하세요" : "내려간 자세를 유지하세요"), value: coach.referenceCaptureProgress)
+                    }
+                    if let error = coach.referenceCaptureError {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                    if coach.currentDistanceReference != nil && coach.pendingTopDistanceMM == nil && coach.referenceCapturePoint == nil {
+                        Label("보정 완료 · 시작 높이로 돌아온 뒤 운동하세요", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    Text("임시 허용치: \(coach.workout.exercise == .pushup ? "2" : "3") cm. 목표 거리 도달 후 시작 높이로 돌아와야 1회입니다. 거리로 동작 범위를 확인하며 무릎·허리 자세를 자동 판정하지 않습니다.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if legRaise {
+                        Text("바닥 설치는 실측 검증이 필요합니다. 다리가 센서 시야에서 벗어나거나 목표 거리와 크게 다른 값이 나오면 배치를 다시 맞추세요. 계획과 기록은 이 기기에 저장합니다.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Text("센서 위치나 사용자가 바뀌면 다시 보정하세요. 재연결하거나 앱을 다시 열면 보정값을 새로 측정합니다.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(24)
+            }
+            .navigationTitle("거리 보정")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } } }
+        }
+        .onDisappear { coach.cancelDistanceReferenceCapture() }
+    }
+}
+
+
+struct WorkoutWarningOverlay: View {
+    @ObservedObject var coach: Coach
+
+    var body: some View {
+        if let warning = coach.workoutWarning {
+            ZStack(alignment: .top) {
+                Color.red.opacity(0.18).ignoresSafeArea().allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(Color.red, lineWidth: 8)
+                    .ignoresSafeArea().allowsHitTesting(false)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 16) {
+                        Label(warning.title, systemImage: "exclamationmark.triangle.fill")
+                            .font(.title3.bold())
+                        Spacer(minLength: 8)
+                        Button("확인") { coach.dismissWorkoutWarning() }
+                            .buttonStyle(.bordered).tint(.white)
+                            .accessibilityLabel("경고 확인")
+                    }
+                    Text(warning.message).font(.body)
+                }
+                .foregroundStyle(.white)
+                .padding(18)
+                .frame(maxWidth: 650, alignment: .leading)
+                .background(Color(red: 0.65, green: 0.04, blue: 0.07), in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .shadow(radius: 12)
+            }
         }
     }
 }

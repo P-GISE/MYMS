@@ -61,7 +61,7 @@ extension WorkoutHome {
                 historyRows(selectedRecords)
             }
             if historyStatisticsSource == .exercise {
-                let imuRecords = store.records.filter { $0.isLocalOnly && !$0.isSimulation }
+                let imuRecords = store.records.filter { $0.isIMUTest }
                 if !imuRecords.isEmpty {
                     Section("IMU 동작 테스트 · 실제 운동 제외") {
                         historyRows(imuRecords)
@@ -105,8 +105,11 @@ extension WorkoutHome {
                 if record.isSimulation {
                     Label("시연 · 실제 운동 제외", systemImage: "play.rectangle")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                } else if record.isLocalOnly {
+                } else if record.isIMUTest {
                     Label("IMU 동작 테스트 · 통계 제외", systemImage: "waveform")
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if record.isLocalOnly {
+                    Label("이 기기에 저장", systemImage: "internaldrive")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
             }

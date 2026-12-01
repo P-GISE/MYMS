@@ -308,7 +308,7 @@ final class WorkoutStore: ObservableObject {
             guard startRevision == revision, pending.isEmpty else { return }
             let beforeRefresh = snapshot()
             loading = true
-            plans = remotePlans
+            plans = Self.mergeRemotePlans(remotePlans, local: plans)
             records = Self.mergeRemoteRecords(remoteRecords, local: records)
             completedSessionIDs.formUnion(records.map(\.id))
             loading = false
@@ -321,6 +321,12 @@ final class WorkoutStore: ObservableObject {
     func retry() {
         guard persist() else { return }
         Task { await load() }
+    }
+
+    static func mergeRemotePlans(_ remotePlans: [Workout], local: [Workout]) -> [Workout] {
+        let devicePlans = local.filter { !$0.exercise.supportsCloudSync }
+        let deviceIDs = Set(devicePlans.map(\.id))
+        return remotePlans.filter { !deviceIDs.contains($0.id) } + devicePlans
     }
 
     static func mergeRemoteRecords(_ remoteRecords: [WorkoutRecord], local: [WorkoutRecord]) -> [WorkoutRecord] {
@@ -341,10 +347,10 @@ final class WorkoutStore: ObservableObject {
             guard plans.allSatisfy(\.isValid), Set(plans.map(\.id)).count == plans.count else { throw URLError(.cannotDecodeContentData) }
             if cloudEnabled {
                 let oldByID = Dictionary(previous.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
-                for old in previous where !plans.contains(where: { $0.id == old.id }) {
+                for old in previous where old.exercise.supportsCloudSync && !plans.contains(where: { $0.id == old.id && $0.exercise.supportsCloudSync }) {
                     pending.append(try Mutation(path: "/rest/v1/workout_plans?id=eq.\(old.id.uuidString)", method: "DELETE", body: nil))
                 }
-                for (index, plan) in plans.enumerated() {
+                for (index, plan) in plans.enumerated() where plan.exercise.supportsCloudSync {
                     if let oldIndex = oldByID[plan.id], oldIndex == index, previous[oldIndex] == plan { continue }
                     var fields = plan.cloudFields
                     fields["id"] = plan.id.uuidString

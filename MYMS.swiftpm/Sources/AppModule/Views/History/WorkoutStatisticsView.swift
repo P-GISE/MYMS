@@ -7,7 +7,7 @@ struct WorkoutStatistics {
         case simulation = "시연"
 
         func records(from records: [WorkoutRecord]) -> [WorkoutRecord] {
-            records.filter { self == .simulation ? $0.isSimulation : !$0.isLocalOnly }
+            records.filter { self == .simulation ? $0.isSimulation : (!$0.isSimulation && !$0.isIMUTest) }
         }
     }
 

@@ -54,6 +54,46 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     @Published private(set) var restSeconds = 30
     @Published private(set) var restInterrupted = false
     @Published private(set) var shallow = false
+    enum WorkoutWarning: Equatable {
+        case sensorConnection
+        case countingFailed(String)
+        var title: String {
+            switch self {
+            case .sensorConnection: return "센서 연결 확인"
+            case .countingFailed: return "카운팅 실패"
+            }
+        }
+        var message: String {
+            switch self {
+            case .sensorConnection: return "센서 연결과 거리 수신을 확인하세요. 끊긴 동안의 동작은 집계되지 않습니다."
+            case .countingFailed(let reason): return reason + " 이번 동작은 횟수에 포함하지 않았습니다."
+            }
+        }
+    }
+    @Published private(set) var workoutWarning: WorkoutWarning?
+    private var workoutWarningTimer: Timer?
+    private var intentionallyDisconnected = false
+
+    func dismissWorkoutWarning() {
+        workoutWarningTimer?.invalidate()
+        workoutWarning = nil
+    }
+
+    func reportSensorConnectionIssue() {
+        guard !isSimulating, !intentionallyDisconnected else { return }
+        workoutWarningTimer?.invalidate()
+        workoutWarning = .sensorConnection
+    }
+
+    func reportCountingFailure(_ reason: String) {
+        guard !isSimulating, !intentionallyDisconnected, workoutWarning != .sensorConnection else { return }
+        workoutWarningTimer?.invalidate()
+        workoutWarning = .countingFailed(reason)
+        workoutWarningTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+            if case .countingFailed = self?.workoutWarning { self?.dismissWorkoutWarning() }
+        }
+    }
+
     @Published private(set) var workout = Workout()
     @Published private(set) var selectedWorkoutID: UUID?
     var hasSelectedWorkout: Bool { selectedWorkoutID == workout.id }
@@ -61,6 +101,93 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     @Published private(set) var summary: WorkoutRecord?
     @Published private(set) var latestDistance: Double?
     @Published private(set) var calibrationProgress = 0.0
+    enum ReferencePoint { case top, bottom }
+    @Published private(set) var distanceReferences: [Exercise: DistanceCalibration] = [:]
+    @Published private(set) var referenceCapturePoint: ReferencePoint?
+    @Published private(set) var referenceCaptureProgress = 0.0
+    @Published private(set) var referencePreparationRemaining = 0
+    private var referencePreparationDeadline: TimeInterval?
+    @Published private(set) var referenceCaptureError: String?
+    @Published private(set) var pendingTopDistanceMM: Double?
+    private var referenceCapture: DistanceReferenceCapture?
+    private var referenceCaptureExercise: Exercise?
+    private var calibratedDistanceCounter = CalibratedDistanceCounter()
+
+    var requiresPersonalDistanceCalibration: Bool {
+        !isSimulating && measurementMode == .distance && workout.exercise.isAvailable
+    }
+    var currentDistanceReference: DistanceCalibration? { distanceReferences[workout.exercise] }
+    var canCaptureDistanceReference: Bool {
+        requiresPersonalDistanceCalibration && hasSelectedWorkout && connected && referenceCapturePoint == nil
+            && (canSelect || phase == .paused || (phase == .resting && restInterrupted))
+            && ConnectionStage.measurement(validDistanceAt, ProcessInfo.processInfo.systemUptime) == .receiving
+            && latestDistance != nil
+    }
+
+    func beginDistanceReference(_ point: ReferencePoint) {
+        guard canCaptureDistanceReference, point == .top || pendingTopDistanceMM != nil else { return }
+        if point == .top {
+            pendingTopDistanceMM = nil
+            distanceReferences.removeValue(forKey: workout.exercise)
+            calibratedDistanceCounter = CalibratedDistanceCounter()
+        }
+        referenceCaptureError = nil
+        referenceCaptureProgress = 0
+        referenceCapturePoint = point
+        referenceCaptureExercise = workout.exercise
+        referenceCapture = nil
+        referencePreparationDeadline = ProcessInfo.processInfo.systemUptime + 5
+        referencePreparationRemaining = 5
+    }
+
+    func cancelDistanceReferenceCapture() {
+        referencePreparationDeadline = nil
+        referencePreparationRemaining = 0
+        referenceCapture = nil
+        referenceCapturePoint = nil
+        referenceCaptureExercise = nil
+        pendingTopDistanceMM = nil
+        referenceCaptureProgress = 0
+    }
+
+    private func updateReferencePreparation(at now: TimeInterval) {
+        guard let deadline = referencePreparationDeadline else { return }
+        referencePreparationRemaining = max(0, Int(ceil(deadline - now)))
+        if now >= deadline {
+            referencePreparationDeadline = nil
+            referenceCapture = DistanceReferenceCapture(startedAt: now)
+        }
+    }
+
+    private func captureDistanceReference(_ mm: Double, at now: TimeInterval) {
+        updateReferencePreparation(at: now)
+        guard var capture = referenceCapture, let point = referenceCapturePoint else { return }
+        guard referenceCaptureExercise == workout.exercise else { cancelDistanceReferenceCapture(); return }
+        let measured = capture.observe(mm, at: now)
+        referenceCapture = capture
+        referenceCaptureProgress = capture.progress
+        if let error = capture.error {
+            referenceCaptureError = error
+            referenceCapturePoint = nil
+            referenceCapture = nil
+        } else if let measured {
+            referenceCapturePoint = nil
+            referenceCapture = nil
+            if point == .top { pendingTopDistanceMM = measured }
+            else if let top = pendingTopDistanceMM {
+                if let reference = DistanceCalibration(exercise: workout.exercise, topMM: top, bottomMM: measured) {
+                    distanceReferences[workout.exercise] = reference
+                    pendingTopDistanceMM = nil
+                    resetMotion()
+                } else {
+                    referenceCaptureError = workout.exercise == .legRaise
+                        ? "시작 자세보다 충분히 들어 올린 자세를 측정하세요. 거리가 늘어나는 센서 배치인지 확인하세요."
+                        : "시작 자세보다 충분히 낮은 위치를 측정하세요. 같은 자세이거나 범위가 너무 작습니다."
+                }
+            }
+        }
+    }
+
     @Published private(set) var isSimulating = false
     @Published private(set) var isSimulatingRep = false
     @Published private(set) var measurementMode = MeasurementMode.distance
@@ -136,6 +263,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     var canMeasure: Bool {
         guard persistenceError == nil, recoveryCandidate == nil else { return false }
         if isSimulating { return latestDistance != nil }
+        if requiresPersonalDistanceCalibration && (currentDistanceReference == nil || referenceCapturePoint != nil || pendingTopDistanceMM != nil) { return false }
         let last = measurementMode == .distance ? validDistanceAt : validAccelerationAt
         return connected && ConnectionStage.measurement(last, ProcessInfo.processInfo.systemUptime) == .receiving
             && (measurementMode == .distance ? latestDistance != nil : acceleration != nil)
@@ -143,6 +271,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     func setMeasurementMode(_ mode: MeasurementMode) {
         guard canSelect else { return }
+        cancelDistanceReferenceCapture()
         measurementMode = mode
         resetMotion()
         updateConnectionStatus()
@@ -151,6 +280,8 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     func setSimulation(_ enabled: Bool) {
         guard canSelect, enabled != isSimulating else { return }
+        cancelDistanceReferenceCapture()
+        dismissWorkoutWarning()
         isSimulating = enabled
         phase = .ready
         reps = 0
@@ -180,7 +311,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         if isSimulatingRep && phase == .training {
             simulationSample += 1
             let depth = workout.exercise.depth(for: workout.level) + 0.05
-            measure(simulationSample <= 8 ? 400 * (1 - depth) : 400)
+            measure(simulationSample <= 8 ? 400 * (workout.exercise == .legRaise ? 1 + depth : 1 - depth) : 400)
             if simulationSample >= 12 { isSimulatingRep = false }
         } else {
             isSimulatingRep = false
@@ -194,12 +325,16 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     var canSelect: Bool { (phase == .ready || phase == .finished) && recoveryCandidate == nil && sessionID == nil }
 
     var startBlockReason: String? {
+        guard workout.exercise.isAvailable else { return "현재는 푸시업·스쿼트·레그레이즈를 지원합니다. 새 운동 계획을 선택해 주세요." }
         guard hasSelectedWorkout else { return "운동 계획에서 운동을 추가한 뒤, 시작할 운동을 선택해 주세요." }
         if let persistenceError { return persistenceError }
         if recoveryCandidate != nil { return "진행 중이던 운동을 복구하거나 버린 뒤 시작해 주세요." }
         guard canSelect else { return "진행 중인 운동을 먼저 종료해 주세요." }
         guard workout.isValid else { return "운동 계획의 횟수·세트·휴식 설정을 확인해 주세요." }
         guard isSimulating || recordingAvailable else { return "운동 기록을 불러온 뒤 시작할 수 있습니다." }
+        if requiresPersonalDistanceCalibration && connected && (currentDistanceReference == nil || referenceCapturePoint != nil || pendingTopDistanceMM != nil) {
+            return "거리 보정에서 시작 자세와 목표 자세를 각각 측정해 주세요."
+        }
         guard canMeasure else {
             if isSimulating { return "시연 측정값을 준비하고 있습니다." }
             if !connected { return "센서 탭에서 아두이노를 연결하고 측정값 수신을 확인해 주세요." }
@@ -213,7 +348,8 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     var canStartWorkout: Bool { startBlockReason == nil }
 
     func select(_ plan: Workout) {
-        guard canSelect, plan.isValid else { return }
+        guard canSelect, plan.isValid, plan.exercise.isAvailable else { return }
+        cancelDistanceReferenceCapture()
         workout = plan
         selectedWorkoutID = plan.id
         summary = nil
@@ -224,9 +360,10 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     func reconcilePlans(_ plans: [Workout]) {
         guard canSelect, let selectedWorkoutID else { return }
-        if let plan = plans.first(where: { $0.id == selectedWorkoutID }), plan.isValid {
-            if workout != plan { workout = plan }
+        if let plan = plans.first(where: { $0.id == selectedWorkoutID }), plan.isValid, plan.exercise.isAvailable {
+            if workout != plan { cancelDistanceReferenceCapture(); workout = plan }
         } else {
+            cancelDistanceReferenceCapture()
             self.selectedWorkoutID = nil
         }
     }
@@ -270,6 +407,10 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     @discardableResult
     func restoreRecovery() -> Bool {
         guard let saved = recoveryCandidate, saved.isValid else { return false }
+        guard saved.workout.exercise.isAvailable else {
+            persistenceError = "이 운동은 지원이 종료됐습니다. 진행 기록을 버린 뒤 지원하는 운동을 선택하세요."
+            return false
+        }
         let restored = WorkoutProgress(id: saved.id, workout: saved.workout, startedAt: saved.startedAt,
                                        elapsedSeconds: saved.elapsedSeconds, reps: saved.reps, set: saved.set,
                                        totalReps: saved.totalReps, completedSets: saved.completedSets,
@@ -329,7 +470,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     }
 
     func suspendForBackground() {
-        if phase == .resting { pauseForConnectionLoss() }
+        if phase == .resting { pauseForConnectionLoss(showWarning: false) }
         else { pause() }
     }
 
@@ -424,6 +565,11 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         distanceTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.expireTelemetry()
+            self.updateReferencePreparation(at: ProcessInfo.processInfo.systemUptime)
+            if let capture = self.referenceCapture, ProcessInfo.processInfo.systemUptime - capture.startedAt > 3 {
+                self.cancelDistanceReferenceCapture()
+                self.referenceCaptureError = "거리 측정이 끊겼습니다. 다시 연결한 뒤 측정하세요."
+            }
             self.updateConnectionStatus()
             if !self.isSimulating, let last = self.lastLiveSample,
                ProcessInfo.processInfo.systemUptime - last > 1 {
@@ -448,10 +594,12 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         connectionTimer?.invalidate()
         progressTimer?.invalidate()
         scanTimer?.invalidate()
+        workoutWarningTimer?.invalidate()
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central.state == .poweredOn else {
+            let lostConnection = connected
             connected = false
             pendingDeviceID = nil
             cancellingPeripheral = nil
@@ -463,6 +611,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             sensor?.delegate = nil
             sensor = nil
             clearTelemetry()
+            if lostConnection { reportSensorConnectionIssue() }
             if !isSimulating { pauseForConnectionLoss() }
             if !isSimulating { measure(0) }
             connectionStage = .unavailable
@@ -478,6 +627,8 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     }
 
     func stopConnection() {
+        intentionallyDisconnected = true
+        dismissWorkoutWarning()
         pendingDeviceID = nil
         cancellingPeripheral = nil
         suspendForBackground()
@@ -562,10 +713,11 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             connection = "기기 정보를 찾지 못했습니다. 다시 검색해 주세요"
             return
         }
+        intentionallyDisconnected = false
         discoveredPeripherals[id] = peripheral
         guard sensor?.identifier != id else { return }
         if let previous = sensor {
-            if !isSimulating { pauseForConnectionLoss() }
+            if !isSimulating { pauseForConnectionLoss(showWarning: false) }
             pendingDeviceID = id
             connected = false
             verifiedHardwareID = nil
@@ -580,7 +732,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         central.stopScan()
         isSearchingDevices = false
         scanTimer?.invalidate()
-        if !isSimulating { pauseForConnectionLoss() }
+        if !isSimulating { pauseForConnectionLoss(showWarning: false) }
         clearTelemetry()
         selectedDevice = device
         sensor = peripheral
@@ -598,8 +750,10 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     func disconnectDevice() {
         guard sensor != nil || cancellingPeripheral == nil else { return }
+        intentionallyDisconnected = true
+        dismissWorkoutWarning()
         pendingDeviceID = nil
-        if !isSimulating { pauseForConnectionLoss() }
+        if !isSimulating { pauseForConnectionLoss(showWarning: false) }
         connectionTimer?.invalidate()
         let previous = sensor
         sensor?.delegate = nil
@@ -623,7 +777,9 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         lastSensorDataAt = measurementMode == .distance ? distanceDate : accelerationDate
         connectionStage = ConnectionStage.measurement(last, ProcessInfo.processInfo.systemUptime)
         switch connectionStage {
-        case .receiving: connection = "실제 측정 데이터 수신 중"
+        case .receiving:
+            connection = "실제 측정 데이터 수신 중"
+            if workoutWarning == .sensorConnection { dismissWorkoutWarning() }
         case .stale: connection = "측정 데이터가 끊겼습니다. 보드 상태를 확인하세요"
         default:
             connection = measurementMode == .distance
@@ -657,7 +813,8 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if peripheral === cancellingPeripheral {
+        let expectedDisconnect = peripheral === cancellingPeripheral
+        if expectedDisconnect {
             cancellingPeripheral = nil
             connectionTimer?.invalidate()
             if peripheral !== sensor {
@@ -666,6 +823,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             }
         }
         guard peripheral === sensor else { return }
+        if !expectedDisconnect { reportSensorConnectionIssue() }
         connected = false
         connectionTimer?.invalidate()
         let failure = deviceError ?? error?.localizedDescription
@@ -673,7 +831,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         sensor = nil
         clearTelemetry()
         deviceError = failure
-        if !isSimulating { pauseForConnectionLoss() }
+        if !isSimulating { pauseForConnectionLoss(showWarning: !expectedDisconnect) }
         if !isSimulating { measure(0) }
         if let next = pendingDeviceID {
             pendingDeviceID = nil
@@ -841,6 +999,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             guard !isSimulating else { return }
             lastLiveSample = ProcessInfo.processInfo.systemUptime
             let millimeters = SensorPayload.distanceMillimeters(data) ?? 0
+            captureDistanceReference(millimeters, at: ProcessInfo.processInfo.systemUptime)
             guard distanceGap.shouldProcess(millimeters) else { return }
             if millimeters > 0 {
                 validDistanceAt = lastLiveSample
@@ -934,6 +1093,9 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     }
 
     private func clearTelemetry() {
+        cancelDistanceReferenceCapture()
+        distanceReferences.removeAll()
+        calibratedDistanceCounter = CalibratedDistanceCounter()
         resetHandshake()
         acceleration = nil
         accelerationHistory.removeAll()
@@ -960,7 +1122,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
 
     func gesture(_ direction: UInt8) {
         expireTelemetry()
-        guard hasSelectedWorkout, recoveryCandidate == nil, pendingCompletion == nil else { return }
+        guard hasSelectedWorkout, workout.exercise.isAvailable, recoveryCandidate == nil, pendingCompletion == nil else { return }
         switch (direction, phase) {
         case (4, .ready), (4, .finished):
             guard canStartWorkout else { return }
@@ -1010,7 +1172,10 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         checkpoint()
     }
 
-    private func pauseForConnectionLoss() {
+    private func pauseForConnectionLoss(showWarning: Bool = true) {
+        if showWarning && (phase == .training || phase == .calibrating || (phase == .resting && !restInterrupted)) {
+            reportSensorConnectionIssue()
+        }
         if phase == .resting {
             if !restInterrupted { restSeconds = max(0, Int(ceil(restDeadline.timeIntervalSinceNow))) }
             restTimer?.invalidate()
@@ -1023,6 +1188,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     }
 
     private func calibrate() {
+        dismissWorkoutWarning()
         resetMotion()
         phase = !isSimulating && measurementMode == .acceleration ? .training : .calibrating
         startClock()
@@ -1039,6 +1205,7 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         reachedDepth = false
         shallow = false
         accelerationCounter = AccelerationCounter()
+        calibratedDistanceCounter = CalibratedDistanceCounter()
     }
 
     private func measure(_ millimeters: Double) {
@@ -1058,6 +1225,14 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         let now = ProcessInfo.processInfo.systemUptime
 
         if phase == .calibrating {
+            if requiresPersonalDistanceCalibration {
+                guard let reference = currentDistanceReference, reference.isAtTop(filtered) else {
+                    calibrationStart = nil
+                    calibration.removeAll()
+                    calibrationProgress = 0
+                    return
+                }
+            }
             if calibrationStart == nil { calibrationStart = now }
             calibration.append(filtered)
             if let start = calibrationStart {
@@ -1065,13 +1240,30 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
                 if calibrationProgress == 1 {
                     baseline = calibration.reduce(0, +) / Double(calibration.count)
                     phase = .training
+                    if requiresPersonalDistanceCalibration, let reference = currentDistanceReference {
+                        _ = calibratedDistanceCounter.observe(filtered, at: now, reference: reference)
+                    }
                     checkpoint()
                 }
             }
             return
         }
 
-        let depth = (baseline - filtered) / baseline
+        if requiresPersonalDistanceCalibration {
+            guard let reference = currentDistanceReference else { pause(); return }
+            if let result = calibratedDistanceCounter.observe(filtered, at: now, reference: reference) {
+                shallow = result == .shallow
+                switch result {
+                case .valid:
+                    if case .countingFailed = workoutWarning { dismissWorkoutWarning() }
+                    countRep()
+                case .shallow: reportCountingFailure("보정한 목표 거리 범위까지 움직여 주세요.")
+                case .tooFast: reportCountingFailure("동작이 너무 빠릅니다. 천천히 왕복해 주세요.")
+                }
+            } else if reference.hasDepartedTop(filtered) { shallow = false }
+            return
+        }
+        let depth = (workout.exercise == .legRaise ? filtered - baseline : baseline - filtered) / baseline
         if depth > (workout.exercise.returnDepth + 0.03), descent == nil {
             descent = now
             shallow = false
@@ -1080,9 +1272,13 @@ final class Coach: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         guard depth <= workout.exercise.returnDepth, let start = descent else { return }
         descent = nil
         defer { reachedDepth = false }
-        guard now - start >= 0.5 else { return }
+        guard now - start >= 0.5 else {
+            reportCountingFailure("동작이 너무 빠릅니다. 천천히 왕복해 주세요.")
+            return
+        }
         shallow = !reachedDepth
-        guard reachedDepth else { return }
+        guard reachedDepth else { reportCountingFailure("목표 동작 범위까지 움직여 주세요."); return }
+        if case .countingFailed = workoutWarning { dismissWorkoutWarning() }
         countRep()
     }
 
