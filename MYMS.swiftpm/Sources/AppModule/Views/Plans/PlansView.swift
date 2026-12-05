@@ -110,6 +110,9 @@ extension WorkoutHome {
                 }
             }
         }
+        // The automatic label style reports its wrapped width as ideal, so the wide row seemed to fit
+        // rows too narrow for it and squeezed its buttons. This style reports the one-line width.
+        .labelStyle(.titleAndIcon)
         .padding(.vertical, 8)
         .listRowBackground(MYMSStyle.surface)
         .swipeActions(edge: .leading) {
