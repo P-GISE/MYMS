@@ -30,8 +30,35 @@ struct PoseLandmarkChecks {
             _ = try landscape.decode([0, 0, 1])
             preconditionFailure("Invalid tensor accepted")
         } catch PoseDecodeError.invalidTensor {}
+        // Form angle: a knee bent to a right angle, on a frame twice as wide as it is tall.
+        func mark(_ joint: PoseJoint, _ x: Double, _ y: Double, _ score: Float = 0.9) -> PoseLandmark {
+            PoseLandmark(joint: joint, x: x, y: y, score: score)
+        }
+        let knee = Exercise.squat.formAngle!
+        let bent = [mark(.leftAnkle, 0.5, 0.9), mark(.leftKnee, 0.5, 0.5), mark(.leftHip, 0.3, 0.5)]
+        let right = knee.reading(bent, width: 800, height: 400)!
+        precondition(right.degrees == 90 && right.x == 400 && right.y == 200 && abs(right.reach - 160) < 0.0001)
+        // Normalised coordinates would read this pose as 135 degrees; the frame's pixels make it 117.
+        precondition(knee.reading([mark(.leftAnkle, 0.5, 0.9), mark(.leftKnee, 0.5, 0.5), mark(.leftHip, 0.3, 0.3)],
+                                  width: 800, height: 400)!.degrees == 117)
+        precondition(knee.reading([mark(.leftAnkle, 0.5, 0.9), mark(.leftKnee, 0.5, 0.5), mark(.leftHip, 0.5, 0.1)],
+                                  width: 800, height: 400)!.degrees == 180)
+        precondition(knee.reached(100) && !knee.reached(101) && knee.reached(60))
+        precondition(Exercise.legRaise.formAngle!.reached(130) && !Exercise.legRaise.formAngle!.reached(131))
+        // The better seen side is read, but the right side must be clearly better to take over from the left.
+        let straight = [mark(.rightAnkle, 0.6, 0.9, 0.5), mark(.rightKnee, 0.6, 0.5, 0.5), mark(.rightHip, 0.6, 0.1, 0.5)]
+        precondition(knee.reading(bent + straight, width: 800, height: 400)!.degrees == 90)
+        precondition(knee.reading(bent.map { mark($0.joint, $0.x, $0.y, 0.3) } + straight, width: 800, height: 400)!.degrees == 180)
+        precondition(knee.reading(bent.map { mark($0.joint, $0.x, $0.y, 0.45) } + straight, width: 800, height: 400)!.degrees == 90)
+        precondition(knee.reading(straight, width: 800, height: 400)!.degrees == 180)
+        // No reading without all three joints of a side, for a bone of no length, or for a legacy exercise.
+        precondition(knee.reading(Array(bent.dropLast()) + Array(straight.dropFirst()), width: 800, height: 400) == nil)
+        precondition(knee.reading([mark(.leftAnkle, 0.5, 0.5), mark(.leftKnee, 0.5, 0.5), mark(.leftHip, 0.3, 0.5)],
+                                  width: 800, height: 400) == nil)
+        precondition(Exercise.bridge.formAngle == nil && Exercise.kneeRaise.formAngle == nil)
+        precondition(Exercise.availableCases.allSatisfy { $0.formAngle != nil })
         precondition(PoseJoint.allCases.count == 17)
         precondition(PoseJoint.connections.allSatisfy { $0.0 != $0.1 })
-        print("Pose landmark checks passed: ordering, letterbox, confidence, invalid input, no stale points")
+        print("Pose landmark checks passed: ordering, letterbox, confidence, invalid input, no stale points, form angle")
     }
 }

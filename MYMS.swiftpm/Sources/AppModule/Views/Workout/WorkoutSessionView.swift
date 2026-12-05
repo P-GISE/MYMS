@@ -53,7 +53,8 @@ extension WorkoutHome {
                     .font(.title3.weight(.bold))
             }
             if showsWorkoutCamera && tab == .workout {
-                WorkoutCameraView(previewHeight: previewHeight)
+                WorkoutCameraView(previewHeight: previewHeight,
+                                  exercise: coach.hasSelectedWorkout ? coach.workout.exercise : nil)
             } else {
                 Label("전신·손동작을 확인할 때 켜세요.", systemImage: "figure.stand")
                     .font(.subheadline)
@@ -317,21 +318,30 @@ private struct WorkoutDetailsHeightKey: PreferenceKey {
 
 private struct WorkoutCameraView: View {
     let previewHeight: CGFloat
+    let exercise: Exercise?
     @Environment(\.scenePhase) private var scenePhase
     @State private var authorized = false
     @State private var checked = false
     @State private var failed = false
 
     @State private var trackingError: String?
+    @State private var formDegrees: Int?
 
     var body: some View {
         VStack(spacing: 16) {
             if authorized, scenePhase == .active, !failed {
-                WorkoutCameraPreview(onStatus: { trackingError = $0.contains("추적 오류") ? $0 : nil }) { failed = true }
+                WorkoutCameraPreview(exercise: exercise,
+                                     onStatus: { trackingError = $0.contains("추적 오류") ? $0 : nil },
+                                     onFormAngle: { formDegrees = $0 }) { failed = true }
                     .frame(height: previewHeight)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .accessibilityLabel("카메라 미리보기")
+                    .overlay(alignment: .topLeading) {
+                        if let form = exercise?.formAngle, let formDegrees {
+                            FormAngleBadge(form: form, degrees: formDegrees).padding(12)
+                        }
+                    }
             } else if failed {
                 Label("카메라를 열 수 없어요", systemImage: "camera")
                     .font(.subheadline)
@@ -365,6 +375,57 @@ private struct WorkoutCameraView: View {
     }
 }
 
+/// The form angle's reading over the camera picture. Its colours are fixed because it always lies on the picture.
+private struct FormAngleBadge: View {
+    let form: FormAngle
+    let degrees: Int
+
+    var body: some View {
+        let reached = form.reached(degrees)
+        VStack(alignment: .leading, spacing: 2) {
+            Label("\(form.title) \(degrees)°", systemImage: reached ? "checkmark.circle.fill" : "angle")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(reached ? .green : .yellow)
+            Text("기준 \(Int(form.reference))°")
+                .font(.subheadline)
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(form.title) 각도 \(degrees)도, 기준 \(Int(form.reference))도\(reached ? ", 기준 도달" : "")")
+    }
+}
+
+enum FormAngleOverlay {
+    /// Fills the angle at its joint, yellow until it reaches the reference and green from there, and marks with
+    /// a dashed line where the moving bone lies at the reference.
+    static func draw(_ reading: FormAngle.Reading, of form: FormAngle, in context: CGContext, size: CGSize) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let corner = CGPoint(x: reading.x, y: reading.y), radius = min(size.width, size.height) * 0.07
+        let tint = form.reached(reading.degrees) ? UIColor.systemGreen : UIColor.systemYellow
+        func arc() {
+            context.addArc(center: corner, radius: radius, startAngle: reading.from,
+                           endAngle: reading.from + reading.swing, clockwise: reading.swing < 0)
+        }
+        context.setFillColor(tint.withAlphaComponent(0.5).cgColor)
+        context.move(to: corner)
+        arc()
+        context.fillPath()
+        context.setStrokeColor(UIColor.white.cgColor)
+        context.setLineWidth(4)
+        arc()
+        context.strokePath()
+        let goal = reading.from + (reading.swing < 0 ? -1 : 1) * form.reference * .pi / 180
+        context.setLineDash(phase: 0, lengths: [12, 8])
+        context.move(to: corner)
+        context.addLine(to: CGPoint(x: corner.x + reading.reach * cos(goal), y: corner.y + reading.reach * sin(goal)))
+        context.strokePath()
+    }
+}
+
 enum WorkoutCameraDevice {
     static func preferredFront() -> AVCaptureDevice? {
         AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .front)
@@ -373,7 +434,9 @@ enum WorkoutCameraDevice {
 }
 
 private struct WorkoutCameraPreview: UIViewRepresentable {
+    let exercise: Exercise?
     let onStatus: (String) -> Void
+    let onFormAngle: (Int?) -> Void
     let onFailure: () -> Void
 
     final class Preview: UIImageView {
@@ -383,6 +446,7 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
         var rotation: AVCaptureDevice.RotationCoordinator?
         var observation: NSKeyValueObservation?
         var active = true
+        var exercise: Exercise?
     }
 
     final class Coordinator: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
@@ -396,7 +460,8 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
         var handSetupError: String?
         var lastFrame = -Double.infinity
         var lastDiagnostic = -Double.infinity
-        var onFrame: ((UIImage, String) -> Void)?
+        var form: FormAngle?
+        var onFrame: ((UIImage, String, Int?) -> Void)?
 
         func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer,
                            from connection: AVCaptureConnection) {
@@ -431,6 +496,7 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
             let milliseconds = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
             let points = Dictionary(uniqueKeysWithValues: landmarks.map { ($0.joint, $0) })
             let size = CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
+            let reading = form?.reading(landmarks, width: size.width, height: size.height)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             format.opaque = true
@@ -451,6 +517,7 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
                     ctx.addLine(to: end)
                     ctx.strokePath()
                 }
+                if let form, let reading { FormAngleOverlay.draw(reading, of: form, in: ctx, size: size) }
                 func drawDot(_ p: CGPoint) {
                     let dot = CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)
                     ctx.setFillColor(UIColor.systemYellow.cgColor)
@@ -502,7 +569,7 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
                     try? data.write(to: url, options: [.atomic, .completeFileProtection])
                 }
             }
-            onFrame?(annotated, combinedStatus)
+            onFrame?(annotated, combinedStatus, reading?.degrees)
         }
     }
 
@@ -568,12 +635,13 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
                     connection.isVideoMirrored = true
                 }
             }
-            camera.onFrame = { [weak view] image, status in
+            camera.onFrame = { [weak view] image, status, formDegrees in
                 DispatchQueue.main.async {
                     guard let view, view.active else { return }
                     view.image = image
                     let lens = device.deviceType == .builtInUltraWideCamera ? "초광각" : "1× · 초광각 미지원"
                     onStatus("\(lens) · \(status)")
+                    onFormAngle(formDegrees)
                 }
             }
             camera.session.startRunning()
@@ -582,7 +650,13 @@ private struct WorkoutCameraPreview: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: Preview, context: Context) {}
+    func updateUIView(_ uiView: Preview, context: Context) {
+        // The camera queue reads the form angle on every frame, so it is handed over on that queue, on a change.
+        guard uiView.exercise != exercise else { return }
+        uiView.exercise = exercise
+        let camera = context.coordinator, form = exercise?.formAngle
+        camera.queue.async { camera.form = form }
+    }
 
     static func dismantleUIView(_ uiView: Preview, coordinator: Coordinator) {
         uiView.active = false

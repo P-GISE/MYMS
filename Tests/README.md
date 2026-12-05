@@ -19,7 +19,7 @@ xcodebuild -project MYMS.xcodeproj -scheme MYMS \
 
 | 파일 | 검사 대상 |
 |---|---|
-| `MoveNetInferenceTests.swift` | 전신 기준 이미지, 유효 관절·빈 프레임 처리 |
+| `MoveNetInferenceTests.swift` | 전신 기준 이미지, 유효 관절·빈 프레임 처리, 기준 스쿼트 사진의 무릎 각도 |
 | `HandInferenceTests.swift` | 손 기준 이미지·좌표·시간 순서 및 전신 동시 사용 |
 | `CloudSecurityTests.swift` | 네트워크 주소 제한, Keychain, 로그아웃·기기 파일 보호 |
 | `WorkoutPreparationTests.swift` | 계획 선택·시작 조건, 개인별 보정, 지원 운동, 화면 경고와 직접 연결 해제 예외 |
@@ -48,7 +48,15 @@ swiftc MYMS.swiftpm/Sources/AppModule/Models/SensorData.swift \
 ./build/validation/sensor-checks
 ```
 
-다른 `*Checks.swift`는 계정·저장·복구·관절 데이터에 관한 보조 검사 소스입니다. `@main` 실행 파일이므로 모두 하나의 앱 타깃에 함께 넣지 않습니다. `ConnectionStatusChecks.swift`는 Coach를 포함한 별도 실행 환경이 필요합니다.
+관절 좌표 변환과 운동별 관절 각도 검사:
+
+```sh
+swiftc MYMS.swiftpm/Sources/AppModule/Models/*.swift \
+  Tests/PoseLandmarkChecks.swift -o build/validation/pose-checks
+./build/validation/pose-checks
+```
+
+다른 `*Checks.swift`는 계정·저장·복구·손 관절 데이터에 관한 보조 검사 소스입니다. `@main` 실행 파일이므로 모두 하나의 앱 타깃에 함께 넣지 않습니다. `ConnectionStatusChecks.swift`는 Coach를 포함한 별도 실행 환경이 필요합니다.
 
 ## 3. Arduino 컴파일
 

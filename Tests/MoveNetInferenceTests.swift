@@ -33,6 +33,32 @@ final class MoveNetInferenceTests: XCTestCase {
         print("MoveNet Thunder reference person: \(points.count)/17 points, \(Int(Date().timeIntervalSince(started) * 1000))ms")
     }
 
+    func testFormAngleReadsReferenceSquat() throws {
+        let bundle = Bundle(for: Self.self)
+        let url = try XCTUnwrap(bundle.url(forResource: "pose-person", withExtension: "jpeg"))
+        let photo = try XCTUnwrap(UIImage(contentsOfFile: url.path))
+        // About the size of a camera frame, which the overlay's line widths are chosen for.
+        let size = CGSize(width: 720, height: (720 * photo.size.height / photo.size.width).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let frame = try XCTUnwrap(renderer.image { _ in photo.draw(in: CGRect(origin: .zero, size: size)) }.cgImage)
+        let form = try XCTUnwrap(Exercise.squat.formAngle)
+        let points = try MoveNetPoseEstimator().predict(frame)
+        let reading = try XCTUnwrap(form.reading(points, width: size.width, height: size.height))
+        // The reference person holds a squat with the knees bent near a right angle.
+        XCTAssertTrue((60...120).contains(reading.degrees), "Knee read as \(reading.degrees) degrees")
+        XCTAssertTrue(form.reached(reading.degrees))
+        let knees = points.filter { $0.joint == .leftKnee || $0.joint == .rightKnee }
+        XCTAssertTrue(knees.contains { abs($0.x * size.width - reading.x) < 0.001 && abs($0.y * size.height - reading.y) < 0.001 })
+        // Attached so that the overlay's place on the knee can be looked at.
+        add(XCTAttachment(image: renderer.image { context in
+            UIImage(cgImage: frame).draw(in: CGRect(origin: .zero, size: size))
+            FormAngleOverlay.draw(reading, of: form, in: context.cgContext, size: size)
+        }))
+        print("MoveNet Thunder reference squat: knee \(reading.degrees) degrees")
+    }
+
     func testBlankFrameDoesNotReusePreviousPose() throws {
         let model = try MoveNetPoseEstimator()
         let bundle = Bundle(for: Self.self)

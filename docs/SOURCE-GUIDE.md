@@ -49,7 +49,7 @@
 
 ## 5. 카메라와 Arduino
 
-카메라 입력·미리보기는 WorkoutSessionView, 전신 추론은 `Services/MoveNetPoseEstimator.swift`, 손 추론은 `HandGestureEstimator.swift`입니다. 두 추론 결과는 자세 보조 표시이며 운동 횟수는 Arduino 거리값으로 판정합니다.
+카메라 입력·미리보기는 WorkoutSessionView, 전신 추론은 `Services/MoveNetPoseEstimator.swift`, 손 추론은 `HandGestureEstimator.swift`입니다. 운동별 관절 각도와 기준 각도는 `Models/PoseLandmarks.swift`의 `FormAngle`이 계산하고 WorkoutSessionView가 그립니다. 추론 결과와 각도는 자세 보조 표시이며 운동 횟수는 Arduino 거리값으로 판정합니다.
 
 `Arduino/MYMS/MYMS.ino`는 VL53L0X와 내장 센서를 읽어 BLE로 전송합니다. 운동 계획·세트·기록은 Arduino가 아니라 앱이 관리합니다. LED·부저 핀 출력은 제거했습니다. `Arduino/build.py`는 검증한 BLE 소스 사본에만 보정을 적용한 뒤 컴파일·선택적 업로드를 수행합니다.
 

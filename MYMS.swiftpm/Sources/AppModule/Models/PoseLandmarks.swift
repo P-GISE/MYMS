@@ -52,3 +52,67 @@ struct PoseLetterbox {
         }
     }
 }
+
+/// The joint angle the camera assist shows for an exercise, beside the angle good form reaches.
+/// It is a visual reference only: repetitions are still counted from the distance sensor.
+struct FormAngle {
+    let title: String
+    /// Degrees. The exercise's lowered (or raised) pose bends the joint at least this far.
+    let reference: Double
+    /// The still end, the corner and the moving end of the angle, on each side of the body.
+    let left: [PoseJoint], right: [PoseJoint]
+
+    struct Reading {
+        /// The corner, in image pixels.
+        let x: Double, y: Double
+        /// Radians: the bearing of the still bone, and the turn from it to the moving bone.
+        let from: Double, swing: Double
+        /// The moving bone's length in pixels.
+        let reach: Double
+        var degrees: Int { Int((abs(swing) * 180 / .pi).rounded()) }
+    }
+
+    /// Whether an angle is within 10 degrees of the reference, or past it.
+    func reached(_ degrees: Int) -> Bool { Double(degrees) <= reference + 10 }
+
+    /// The angle on one side, measured in image pixels so that a frame that is not square does not skew it.
+    func reading(_ landmarks: [PoseLandmark], width: Double, height: Double) -> Reading? {
+        let found = Dictionary(landmarks.map { ($0.joint, $0) }) { first, _ in first }
+        func seen(_ side: [PoseJoint]) -> [PoseLandmark]? {
+            let ends = side.compactMap { found[$0] }
+            return ends.count == 3 ? ends : nil
+        }
+        func weakest(_ ends: [PoseLandmark]) -> Float { ends.map(\.score).min() ?? 0 }
+        let near = seen(left), far = seen(right)
+        guard var side = near ?? far else { return nil }
+        // The right side takes over only when it is clearly the better seen, so a front view does not hop sides.
+        // ponytail: a stateless margin; keep the last side across frames if it still flickers.
+        if let near, let far, weakest(far) > weakest(near) + 0.1 { side = far }
+        func bone(_ end: PoseLandmark) -> (x: Double, y: Double) {
+            ((end.x - side[1].x) * width, (end.y - side[1].y) * height)
+        }
+        let still = bone(side[0]), moving = bone(side[2]), reach = hypot(moving.x, moving.y)
+        guard hypot(still.x, still.y) > 0, reach > 0 else { return nil }
+        let from = atan2(still.y, still.x), turn = atan2(moving.y, moving.x) - from
+        return Reading(x: side[1].x * width, y: side[1].y * height, from: from,
+                       swing: atan2(sin(turn), cos(turn)), reach: reach)
+    }
+}
+
+extension Exercise {
+    /// The elbow for push-ups, the knee for squats and the hip for leg raises. Legacy exercises have none.
+    var formAngle: FormAngle? {
+        switch self {
+        case .pushup:
+            FormAngle(title: "팔꿈치", reference: 90, left: [.leftWrist, .leftElbow, .leftShoulder],
+                      right: [.rightWrist, .rightElbow, .rightShoulder])
+        case .squat:
+            FormAngle(title: "무릎", reference: 90, left: [.leftAnkle, .leftKnee, .leftHip],
+                      right: [.rightAnkle, .rightKnee, .rightHip])
+        case .legRaise:
+            FormAngle(title: "고관절", reference: 120, left: [.leftShoulder, .leftHip, .leftKnee],
+                      right: [.rightShoulder, .rightHip, .rightKnee])
+        case .bridge, .kneeRaise: nil
+        }
+    }
+}
