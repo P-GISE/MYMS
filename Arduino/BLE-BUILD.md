@@ -27,10 +27,10 @@ Windows 동시 알림/읽기/LED 검사에서 읽기 시간 초과를 재현했�
 Tests/README.md의 Windows 의존성을 준비한 뒤 다음을 실행합니다. 다른 iPad의 연결은 먼저 해제합니다.
 
 ```powershell
-python Tests/ble/ble_runtime_check.py concurrent all_notify_and_read 3
-python Tests/ble/ble_runtime_check.py control all_notify_and_led 3
 python Tests/ble/hardware_identity_check.py
 ```
+
+동시 읽기·알림과 LED 반복 제어 검사(`Tests/ble/ble_runtime_check.py`)는 LED 특성 19B10003에 쓰기를 하므로, LED를 제거한 현재 펌웨어에서는 실행할 수 없습니다. 아래 결과는 LED 제거 전 펌웨어에서 확인한 기록입니다.
 
 수정 전 동시 통신은 17회 읽기 후 시간 초과였습니다. 최종 비재진입 보정 빌드에서 동시 읽기·알림 3회와 LED 반복 제어 3회가 모두 통과했습니다. 매 회 재연결했으며 총 234회 읽기에 성공했습니다. 고유 ID 재연결 검사도 2회 통과했습니다. 초기 후보 빌드의 통과와 최종 빌드 검사는 구분합니다. iOS Swift 빌드와 실제 iPad 화면/장시간 무선 안정성은 별도 확인이 필요합니다.
 
