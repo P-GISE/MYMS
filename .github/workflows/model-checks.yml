@@ -1,0 +1,30 @@
+name: Swift model checks
+on:
+  push:
+    branches: [main]
+    paths: ['MYMS.swiftpm/Sources/AppModule/Models/**', 'Tests/*Checks.swift', '.github/workflows/model-checks.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  models:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check distance calibration, sensor data and pose landmarks
+        shell: bash
+        run: |
+          set -euo pipefail
+          models=MYMS.swiftpm/Sources/AppModule/Models
+          for check in DistanceCalibration SensorData PoseLandmark; do
+            sources=("$models"/*.swift)
+            if [[ "$check" == SensorData ]]; then
+              sources=("$models/SensorData.swift")
+            fi
+            swiftc "${sources[@]}" "Tests/${check}Checks.swift" -o "$RUNNER_TEMP/$check"
+            "$RUNNER_TEMP/$check"
+          done
