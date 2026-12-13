@@ -40,7 +40,7 @@ jobs:
       run: >-
         xcodebuild -project MYMS.xcodeproj -scheme MYMS -configuration Debug
         -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
-        -derivedDataPath "$RUNNER_TEMP/MYMS" CODE_SIGNING_ALLOWED=NO build
+        -derivedDataPath "$RUNNER_TEMP/MYMS" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
 
     - name: Package simulator application
       run: |
