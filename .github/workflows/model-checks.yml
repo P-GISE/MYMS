@@ -2,7 +2,6 @@ name: Swift model checks
 on:
   push:
     branches: [main]
-    paths: ['MYMS.swiftpm/Sources/AppModule/Models/**', 'Tests/*Checks.swift', '.github/workflows/model-checks.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -28,3 +27,41 @@ jobs:
             swiftc "${sources[@]}" "Tests/${check}Checks.swift" -o "$RUNNER_TEMP/$check"
             "$RUNNER_TEMP/$check"
           done
+
+  simulator:
+    needs: models
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Build MYMS for iOS Simulator
+      run: >-
+        xcodebuild -project MYMS.xcodeproj -scheme MYMS -configuration Debug
+        -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+        -derivedDataPath "$RUNNER_TEMP/MYMS" CODE_SIGNING_ALLOWED=NO build
+
+    - name: Package simulator application
+      run: |
+        set -euo pipefail
+        app="$RUNNER_TEMP/MYMS/Build/Products/Debug-iphonesimulator/MYMS.app"
+        test -f "$app/Info.plist"
+        ditto -c -k --keepParent "$app" "$RUNNER_TEMP/MYMS.zip"
+
+    - name: Encrypt build before upload
+      shell: bash
+      run: |
+        set -euo pipefail
+        ssl="$(brew --prefix openssl@3)/bin/openssl"
+        input="$RUNNER_TEMP/MYMS.zip"
+        "$ssl" cms -encrypt -binary -aes-256-gcm -outform DER -in "$input" -out "$RUNNER_TEMP/MYMS.zip.cms" .github/build-recipient.crt
+        test -s "$RUNNER_TEMP/MYMS.zip.cms"
+
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      with:
+        name: MYMS-${{ github.sha }}
+        path: ${{ runner.temp }}/MYMS.zip.cms
+        if-no-files-found: error
+        retention-days: 7
